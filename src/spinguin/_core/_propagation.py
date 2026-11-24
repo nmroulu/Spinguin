@@ -11,7 +11,7 @@ from __future__ import annotations
 import time
 import warnings
 from copy import deepcopy
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 import scipy.sparse as sp
@@ -20,6 +20,7 @@ from spinguin._core._hamiltonian import hamiltonian
 from spinguin._core._hide_prints import HidePrints
 from spinguin._core._la import expm
 from spinguin._core._parameters import parameters
+from spinguin._core._specutils import offset_to_chemical_shift
 from spinguin._core._status import status
 from spinguin._core._superoperators import superoperator
 from spinguin._core._validation import require
@@ -179,10 +180,11 @@ def propagator_to_rotframe(
     P: np.ndarray | sp.csc_array,
     t: float,
     center_frequencies: dict[str, float] | None=None,
+    unit: Literal["ppm", "Hz"]="ppm",
 ) -> np.ndarray | sp.csc_array:
     """
     Transform a time propagator to the rotating frame defined by the
-    center frequencies (Zeeman + chemical shift interactions) 
+    center frequencies (Zeeman + chemical shift interactions)
     of each spin.
 
     Parameters
@@ -194,7 +196,13 @@ def propagator_to_rotframe(
     t : float
         Time step of the propagator in seconds.
     center_frequencies : dict, default=None
-        Dictionary of centre frequencies in ppm for each isotope.
+        Dictionary of centre frequencies for each isotope, in the unit given
+        by ``unit``.
+    unit : {'ppm', 'Hz'}, default='ppm'
+        Unit of the centre frequencies. A centre frequency in Hz is the offset
+        from the reference frequency at zero chemical shift, positive in the
+        direction of increasing chemical shift (see
+        ``offset_to_chemical_shift``).
 
     Returns
     -------
@@ -205,6 +213,15 @@ def propagator_to_rotframe(
     # Replace a missing centre-frequency dictionary with an empty mapping.
     if center_frequencies is None:
         center_frequencies = {}
+
+    # Convert centre frequencies given in Hz to the chemical-shift scale.
+    if unit == "Hz":
+        center_frequencies = {
+            isotope: offset_to_chemical_shift(center_frequency, isotope)
+            for isotope, center_frequency in center_frequencies.items()
+        }
+    elif unit != "ppm":
+        raise ValueError("Invalid value for 'unit'. Must be 'ppm' or 'Hz'.")
 
     # Report the start of the rotating-frame transformation.
     status("Applying rotating frame transformation...")

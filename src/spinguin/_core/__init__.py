@@ -68,6 +68,8 @@ from ._rotframe import rotating_frame
 from ._specutils import (
     fourier_transform,
     frequency_to_chemical_shift,
+    offset_to_chemical_shift,
+    spectral_axis,
     spectral_width_to_dwell_time,
     spectrum,
     time_axis,
@@ -167,6 +169,8 @@ __all__ = [
     # specutils
     "fourier_transform",
     "frequency_to_chemical_shift",
+    "offset_to_chemical_shift",
+    "spectral_axis",
     "spectral_width_to_dwell_time",
     "spectrum",
     "time_axis",

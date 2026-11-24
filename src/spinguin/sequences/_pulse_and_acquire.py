@@ -5,6 +5,8 @@ This module provides a basic hard-pulse excitation sequence followed by
 direct detection of the transverse signal in the rotating frame.
 """
 
+from typing import Literal
+
 import numpy as np
 import spinguin._core as sg
 
@@ -16,6 +18,7 @@ def pulse_and_acquire(
     npoints: int,
     dwell_time: float,
     angle: float,
+    unit: Literal["ppm", "Hz"]="ppm",
 ) -> np.ndarray:
     """
     Perform a simple pulse-and-acquire experiment.
@@ -38,14 +41,19 @@ def pulse_and_acquire(
     isotope : str
         Isotope, for example ``'1H'``, that is excited and observed.
     center_frequency : float
-        Rotating-frame centre frequency in ppm for the observed isotope
-        channel.
+        Rotating-frame centre frequency for the observed isotope channel, in
+        the unit given by ``unit``.
     npoints : int
         Number of complex points in the simulated free induction decay.
     dwell_time : float
         Time step between successive data points, in seconds.
     angle : float
         Pulse flip angle in degrees.
+    unit : {'ppm', 'Hz'}, default='ppm'
+        Unit of ``center_frequency``. A centre frequency in Hz is the offset
+        from the reference frequency at zero chemical shift, positive in the
+        direction of increasing chemical shift (see
+        ``offset_to_chemical_shift``).
 
     Returns
     -------
@@ -87,6 +95,7 @@ def pulse_and_acquire(
         P=P,
         t=dwell_time,
         center_frequencies={isotope: center_frequency},
+        unit=unit,
     )
 
     # Allocate the free induction decay array.

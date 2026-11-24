@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 import scipy.sparse as sp
@@ -18,6 +18,7 @@ from spinguin._core._hide_prints import HidePrints
 from spinguin._core._interactions import resonance_frequency
 from spinguin._core._la import expm, norm_1
 from spinguin._core._parameters import parameters
+from spinguin._core._specutils import offset_to_chemical_shift
 from spinguin._core._status import status
 from spinguin._core._superoperators import superoperator
 from spinguin._core._validation import require
@@ -91,6 +92,7 @@ def rotating_frame(
     isotopes: str | list[str],
     center_frequencies: float | list[float]=[],
     orders: int | list[int]=[],
+    unit: Literal["ppm", "Hz"]="ppm",
 ) -> np.ndarray | sp.csc_array:
     """
     Transform a Liouvillian into one or more rotating frames.
@@ -104,12 +106,17 @@ def rotating_frame(
     isotopes : str or list of str
         Isotope or list of isotopes whose rotating frames are applied.
     center_frequencies : float or list of float, default=[]
-        Centre frequency or list of centre frequencies in ppm for each isotope.
-        If empty, zero is used for all isotopes.
+        Centre frequency or list of centre frequencies for each isotope, in
+        the unit given by ``unit``. If empty, zero is used for all isotopes.
     orders : int or list of int, default=[]
         Order or list of integers that define the order of the rotating frame
         for each isotope. If empty, the default value defined in
         ``parameters.rotating_frame_order`` is used for all isotopes.
+    unit : {'ppm', 'Hz'}, default='ppm'
+        Unit of the centre frequencies. A centre frequency in Hz is the offset
+        from the reference frequency at zero chemical shift, positive in the
+        direction of increasing chemical shift (see
+        ``offset_to_chemical_shift``).
 
     Returns
     -------
@@ -161,6 +168,15 @@ def rotating_frame(
         orders = [parameters.rotating_frame_order for _ in range(len(isotopes))]
     if len(center_frequencies) == 0:
         center_frequencies = [0 for _ in range(len(isotopes))]
+
+    # Convert centre frequencies given in Hz to the chemical-shift scale.
+    if unit == "Hz":
+        center_frequencies = [
+            offset_to_chemical_shift(center_frequency, isotope)
+            for isotope, center_frequency in zip(isotopes, center_frequencies)
+        ]
+    elif unit != "ppm":
+        raise ValueError("Invalid value for 'unit'. Must be 'ppm' or 'Hz'.")
 
     # Calculate the resonance frequencies that define the interaction frames.
     freqs = [

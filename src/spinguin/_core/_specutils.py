@@ -10,6 +10,7 @@ from typing import Literal
 
 import numpy as np
 
+from spinguin._core._interactions import resonance_frequency
 from spinguin._core._nmr_isotopes import gamma
 from spinguin._core._parameters import parameters
 from spinguin._core._validation import require
@@ -128,23 +129,74 @@ def frequency_to_chemical_shift(
     # Convert the frequency offset to the chemical-shift scale.
     return (frequency - reference_frequency) / spectrometer_frequency * 1e6
 
-def spectral_width_to_dwell_time(
-    spectral_width: float,
+
+def offset_to_chemical_shift(
+    offset: float | np.ndarray,
     isotope: str,
     B: float | None=None,
+) -> float | np.ndarray:
+    """
+    Convert frequency offsets in Hz from the reference frequency of an isotope
+    to chemical shifts in ppm.
+
+    The offset is measured from the resonance frequency at zero chemical shift,
+    and a positive offset corresponds to a positive chemical shift for both
+    signs of the gyromagnetic ratio. This is the convention of the Hz option
+    of ``spectral_axis``, ``rotating_frame``, ``propagator_to_rotframe`` and
+    ``pulse_and_acquire``.
+
+    Parameters
+    ----------
+    offset : float or ndarray
+        Frequency offset, or an array of frequency offsets, in Hz.
+    isotope : str
+        Nucleus symbol, for example ``'1H'``.
+    B : float, default=None
+        Magnetic field in T. If not supplied, the value stored in
+        ``parameters.magnetic_field`` is used. It must be nonzero.
+
+    Returns
+    -------
+    chemical_shift : float or ndarray
+        Chemical shift, or an array of chemical shifts, in ppm.
+
+    Raises
+    ------
+    ValueError
+        Raised if no magnetic field is supplied and no default value has been
+        configured.
+    """
+
+    # Evaluate the magnitude of the reference frequency at zero chemical shift.
+    reference_frequency = np.abs(resonance_frequency(isotope, B=B))
+
+    # Scale the offset by the reference frequency.
+    return frequency_to_chemical_shift(offset, 0, reference_frequency)
+
+
+def spectral_width_to_dwell_time(
+    spectral_width: float,
+    isotope: str | None=None,
+    B: float | None=None,
+    unit: Literal["ppm", "Hz"]="ppm",
 ) -> float:
     """
-    Convert a spectral width in ppm to a dwell time in seconds.
+    Convert a spectral width in ppm or Hz to a dwell time in seconds.
 
     Parameters
     ----------
     spectral_width : float
-        Spectral width in ppm.
-    isotope : str
-        Nucleus symbol, for example ``'1H'``.
+        Spectral width in the unit given by ``unit``.
+    isotope : str, default=None
+        Nucleus symbol, for example ``'1H'``. Required when ``unit`` is
+        ``'ppm'``.
     B : float, default=None
-        Magnetic field of the spectrometer in T. If not supplied, the magnetic
-        field is obtained from ``parameters.magnetic_field``.
+        Magnetic field of the spectrometer in T, used when ``unit`` is
+        ``'ppm'``. If not supplied, the magnetic field is obtained from
+        ``parameters.magnetic_field``.
+    unit : {'ppm', 'Hz'}, default='ppm'
+        Unit of the spectral width. A width in Hz is independent of the
+        isotope and of the magnetic field.
 
     Returns
     -------
@@ -154,22 +206,103 @@ def spectral_width_to_dwell_time(
     Raises
     ------
     ValueError
-        Raised if no magnetic field is supplied and no default value has been
+        Raised if ``unit`` is invalid, if the isotope is missing for a width in
+        ppm, or if no magnetic field is supplied and no default value has been
         configured.
     """
 
-    # Use the global magnetic field setting if no value is supplied.
-    if B is None:
-        require(parameters, "magnetic_field", "calculating dwell time")
-        B = parameters.magnetic_field
+    # Convert the spectral width to Hz.
+    if unit == "Hz":
+        spectral_width_hz = np.abs(spectral_width)
+    elif unit == "ppm":
 
-    # Convert the spectral width from ppm to Hz.
-    spectral_width_hz = np.abs(spectral_width * 1e-6 * gamma(isotope, "Hz") * B)
+        # Ensure that the isotope is given for the ppm scale.
+        if isotope is None:
+            raise ValueError(
+                "An isotope is required for a spectral width in ppm."
+            )
+
+        # Use the global magnetic field setting if no value is supplied.
+        if B is None:
+            require(parameters, "magnetic_field", "calculating dwell time")
+            B = parameters.magnetic_field
+
+        # Scale the width in ppm by the Larmor frequency of the isotope.
+        spectral_width_hz = np.abs(
+            spectral_width * 1e-6 * gamma(isotope, "Hz") * B
+        )
+    else:
+        raise ValueError("Invalid value for 'unit'. Must be 'ppm' or 'Hz'.")
 
     # Invert the spectral width to obtain the dwell time.
     dwell_time = 1 / spectral_width_hz
 
     return dwell_time
+
+
+def spectral_axis(
+    frequencies: np.ndarray,
+    isotope: str,
+    center_frequency: float,
+    unit: Literal["ppm", "Hz"]="ppm",
+    B: float | None=None,
+) -> np.ndarray:
+    """
+    Convert the frequency axis returned by ``spectrum`` into a chemical-shift
+    axis in ppm or a frequency-offset axis in Hz.
+
+    The frequencies returned by ``spectrum`` are rotating-frame frequencies,
+    whose sign follows that of the Larmor frequency -gamma*B. For an
+    isotope with a positive gyromagnetic ratio, such as 1H, a higher chemical
+    shift therefore appears at a more negative frequency. The axis returned
+    here increases with the chemical shift for both signs of the gyromagnetic
+    ratio. In Hz it is the offset from the reference frequency at zero chemical
+    shift, as in ``offset_to_chemical_shift``.
+
+    Parameters
+    ----------
+    frequencies : ndarray
+        Frequency axis in Hz returned by ``spectrum``.
+    isotope : str
+        Observed isotope, for example ``'1H'``.
+    center_frequency : float
+        Centre frequency of the rotating frame used in the acquisition, in the
+        unit given by ``unit``.
+    unit : {'ppm', 'Hz'}, default='ppm'
+        Unit of ``center_frequency`` and of the returned axis.
+    B : float, default=None
+        Magnetic field in T. If not supplied, the value stored in
+        ``parameters.magnetic_field`` is used. It must be nonzero.
+
+    Returns
+    -------
+    axis : ndarray
+        Chemical-shift axis in ppm or frequency-offset axis in Hz.
+
+    Raises
+    ------
+    ValueError
+        Raised if ``unit`` is invalid, or if no magnetic field is supplied and
+        no default value has been configured.
+    """
+
+    # Evaluate the signed Larmor frequency of the isotope at zero shift.
+    larmor_frequency = resonance_frequency(isotope, B=B)
+
+    # Orient the frequencies so that they increase with the chemical shift.
+    offsets = frequencies * np.sign(larmor_frequency)
+
+    # Add the offsets to the centre frequency in the requested unit.
+    if unit == "Hz":
+        axis = center_frequency + offsets
+    elif unit == "ppm":
+        axis = center_frequency + frequency_to_chemical_shift(
+            offsets, 0, np.abs(larmor_frequency)
+        )
+    else:
+        raise ValueError("Invalid value for 'unit'. Must be 'ppm' or 'Hz'.")
+
+    return axis
 
 
 def time_axis(

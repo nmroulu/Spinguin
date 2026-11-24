@@ -35,6 +35,18 @@ ensemble), and `two_site_exchange_matrix`. Exported
 binding equilibrium A + B <-> AB. Added tests against the Bloch-McConnell
 equations for the transverse signal and for the steady state under
 irradiation of one site.
+- The frequency axis can be defined in Hz as well as in ppm, which is
+convenient when the magnetic field is varied. `spectral_width_to_dwell_time`,
+`rotating_frame`, `propagator_to_rotframe` and `pulse_and_acquire` take
+`unit="ppm"` (default) or `unit="Hz"`. A centre frequency in Hz is the offset
+from the reference frequency at zero chemical shift, positive in the direction
+of increasing chemical shift for both signs of the gyromagnetic ratio.
+- Added `spectral_axis`, which converts the frequency axis of `spectrum` into
+a chemical-shift axis in ppm or an offset axis in Hz. The frequencies of
+`spectrum` follow the sign of the Larmor frequency, so for 1H a higher shift
+appears at a more negative frequency. The new axis increases with the shift
+for both signs of the gyromagnetic ratio.
+- Added `offset_to_chemical_shift` for converting offsets in Hz to ppm.
 
 ## 0.2.2
 - Add builds for MacOS.

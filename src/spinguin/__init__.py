@@ -83,6 +83,8 @@ from spinguin._core import (
     # specutils
     fourier_transform,
     frequency_to_chemical_shift,
+    offset_to_chemical_shift,
+    spectral_axis,
     spectral_width_to_dwell_time,
     spectrum,
     time_axis,
@@ -188,6 +190,8 @@ __all__ = [
     # core: specutils
     "fourier_transform",
     "frequency_to_chemical_shift",
+    "offset_to_chemical_shift",
+    "spectral_axis",
     "spectral_width_to_dwell_time",
     "spectrum",
     "time_axis",
