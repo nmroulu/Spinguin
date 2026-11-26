@@ -119,6 +119,9 @@ from spinguin._core import (
 # Re-export the ready-to-use pulse-sequence namespace.
 from . import sequences
 
+# Re-export the optional visualisation namespace, which needs Plotly only when a figure is made.
+from . import visualisation
+
 # Define the public package interface for star imports and documentation.
 __all__ = [
     # core: cache
@@ -225,4 +228,7 @@ __all__ = [
 
     # sequences
     "sequences",
+
+    # visualisation
+    "visualisation",
 ]

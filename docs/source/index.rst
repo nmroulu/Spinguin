@@ -18,6 +18,7 @@ sections:
 
 * :ref:`spinguin` -- Main functionality of the Spinguin package.
 * :ref:`sequences` -- Ready-to-use pulse programs.
+* :ref:`visualisation` -- Optional molecular visualisation.
 
 .. toctree::
     :hidden:
@@ -34,4 +35,5 @@ sections:
 
     spinguin
     sequences
+    visualisation
     internals
