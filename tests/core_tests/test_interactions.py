@@ -49,3 +49,27 @@ class TestInteractions(unittest.TestCase):
         self.assertTrue(np.allclose(2.12e3, dd_13C_13C, rtol=0.01))
         self.assertTrue(np.allclose(25.44e3, dd_13C_1H, rtol=0.01))
         self.assertTrue(np.allclose(0.97e3, dd_13C_15N, rtol=0.01))
+
+    def test_shielding_intr_tensors(self):
+        """
+        Test the sign and magnitude of the shielding interaction tensors. According to H = -gamma I.(1 - sigma).B, an
+        isotropic shielding sigma shifts the resonance frequency in the same way as the chemical shift -sigma.
+        """
+        # Set the global simulation parameters
+        sg.parameters.default()
+        sg.parameters.magnetic_field = 9.4
+
+        # Create spins with positive and negative gyromagnetic ratios
+        isotopes = ["1H", "15N"]
+        ss = sg.SpinSystem(isotopes)
+
+        # Assign isotropic shielding tensors (in ppm)
+        sigma = 100
+        ss.shielding = np.array([sigma*np.eye(3), sigma*np.eye(3)])
+        tensors = sg.shielding_intr_tensors(ss)
+
+        # Compare with the frequency change caused by the chemical shift -sigma
+        for spin, isotope in enumerate(isotopes):
+            shifted = sg.resonance_frequency(isotope, delta=-sigma, unit="rad/s")
+            bare = sg.resonance_frequency(isotope, unit="rad/s")
+            self.assertTrue(np.allclose(tensors[spin], (shifted - bare)*np.eye(3)))

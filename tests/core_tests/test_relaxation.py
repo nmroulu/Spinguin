@@ -387,6 +387,45 @@ class TestRelaxation(unittest.TestCase):
         tau_c_ref = np.array([12.1e-12, 13.0e-12, 15.6e-12])
         self.assertTrue(np.all(np.abs(tau_c - tau_c_ref)/tau_c_ref < 0.3))
 
+    def test_relaxation_dd_csa_cross_correlation(self):
+        """
+        Test the sign and magnitude of the longitudinal DD-CSA cross-correlated rate against the analytical result for
+        isotropic rotational diffusion, (D : A) tau_c / [5 (1 + w^2 tau_c^2)], where D is the dipolar coupling tensor,
+        A = -w sigma is the shielding coupling tensor and w is the Larmor frequency of the shielded spin.
+        """
+        # Set the global simulation parameters.
+        sg.parameters.default()
+        sg.parameters.magnetic_field = 9.4
+
+        # Build a 1H-13C pair with an anisotropic 13C shielding tensor (in ppm).
+        ss = build_spin_system(["1H", "13C"], 2)
+        ss.xyz = [[0.0, 0.0, 0.0], [0.6, 0.5, 0.7]]
+        shielding = np.zeros((2, 3, 3))
+        shielding[1] = [[-40, 15, 10], [15, -10, 20], [10, 20, 50]]
+        ss.shielding = shielding
+
+        # Define the relaxation model.
+        tau_c = 20e-12
+        ss.relaxation.theory = "redfield"
+        ss.relaxation.tau_c = tau_c
+        ss.relaxation.thermalization = False
+
+        # Calculate the analytical cross-correlated rate.
+        w = sg.resonance_frequency("13C", unit="rad/s")
+        D = sg.dd_coupling_tensors(ss)[1, 0]
+        A = -w*shielding[1]*1e-6
+        rate_ref = np.sum(D*A)*tau_c / (5*(1 + (w*tau_c)**2))
+
+        # Locate the 13C magnetisation and the two-spin order in the basis set.
+        basis = ss.basis.basis.tolist()
+        idx_Sz = basis.index([0, 2])
+        idx_IzSz = basis.index([2, 2])
+
+        # Compare both elements that connect the two states with the reference.
+        R = sg.relaxation(ss)
+        self.assertTrue(np.isclose(R[idx_IzSz, idx_Sz].real, rate_ref, rtol=1e-4, atol=0))
+        self.assertTrue(np.isclose(R[idx_Sz, idx_IzSz].real, rate_ref, rtol=1e-4, atol=0))
+
     def test_relaxation_aniso_rotation_invariance(self):
         """
         Test that the anisotropic Redfield relaxation rate does not depend on

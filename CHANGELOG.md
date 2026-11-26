@@ -1,6 +1,13 @@
 # Changelog
 
 ## Unreleased
+- Fixed the sign of the shielding interaction tensors, which are now
+`gamma B sigma`, as required by `H = -gamma I.(1 - sigma).B`. This changes the
+sign of the DD-CSA and Q-CSA cross-correlated terms in the Redfield relaxation
+superoperator, including their dynamic frequency shifts, and of the tensors
+returned by `shielding_intr_tensors`. Auto-correlated terms, CSA-CSA and
+DD-DD cross-correlations are unchanged. Regenerated the Redfield reference data
+and added tests against the analytical DD-CSA rate.
 - The automatic rotational correlation times use the van der Waals solid of
 the molecule with Bondi radii. The isotropic model uses the sphere of equal
 volume and the anisotropic model uses an ellipsoid with the inertia axis ratios

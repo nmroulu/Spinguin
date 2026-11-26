@@ -148,6 +148,9 @@ def shielding_intr_tensors(spin_system: SpinSystem) -> np.ndarray:
     """
     Calculate shielding interaction tensors for a spin system.
 
+    The tensors are the field-dependent part of ``H = -gamma I.(1 - sigma).B`` for a field along z, i.e.
+    ``gamma B sigma = -w0 sigma``, where ``w0 = -gamma B`` is the bare Larmor frequency.
+
     Parameters
     ----------
     spin_system: SpinSystem
@@ -172,9 +175,10 @@ def shielding_intr_tensors(spin_system: SpinSystem) -> np.ndarray:
     # Construct the bare Larmor frequencies that scale the shielding tensors.
     w0s = resonance_frequencies(spin_system, cs=False)
 
-    # Scale each shielding tensor by the corresponding Larmor frequency.
+    # Scale each shielding tensor by the negative of the corresponding Larmor frequency, since shielding opposes
+    # the Zeeman interaction.
     for i, val in enumerate(w0s):
-        shielding_tensors[i] *= val
+        shielding_tensors[i] *= -val
 
     return shielding_tensors
 
