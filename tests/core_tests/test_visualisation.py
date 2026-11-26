@@ -8,7 +8,6 @@ import unittest
 import numpy as np
 
 import spinguin as sg
-from spinguin._core._interactions import dd_constants
 from spinguin.visualisation._plot_spin_system import _bond_pairs, _tensor_surface
 
 @unittest.skipUnless(importlib.util.find_spec("plotly"), "Plotly is not installed")
@@ -125,35 +124,6 @@ class TestVisualisation(unittest.TestCase):
         # The marker sizes follow the Bondi radii of C, N and H.
         sizes = np.array([t for t in figure.data if t.name == "Spins"][0].marker.size)
         self.assertTrue(np.allclose(sizes / sizes[0], np.array([1.70, 1.70, 1.55, 1.20, 1.20, 1.20]) / 1.70))
-
-    def test_thresholds(self):
-        """
-        Test that a pair gets a line only if it passes all thresholds.
-        """
-        ss = self._spin_system()
-
-        def pairs(**thresholds) -> set:
-            figure = sg.visualisation.plot_spin_system(ss, **thresholds)
-            traces = [t for t in figure.data if t.legendgroup == "couplings"]
-            return {label.split(" (")[0] for trace in traces for label in trace.hovertext}
-
-        # All 15 pairs are joined by default.
-        self.assertEqual(len(pairs()), 15)
-
-        # Only the three C-H and the C-N distances are below 1.2 Å.
-        self.assertEqual(pairs(distance_threshold=1.2), {"Spins 0-3", "Spins 0-4", "Spins 0-5", "Spins 1-2"})
-
-        # The dipolar couplings that remain are those whose magnitude reaches the threshold.
-        strong = np.abs(np.tril(dd_constants(ss), -1)) / (2*np.pi) >= 5000
-        self.assertTrue(0 < strong.sum() < 15)
-        self.assertEqual(len(pairs(dd_threshold=5000)), strong.sum())
-
-        # A J coupling equal to the threshold in magnitude is kept, also when it is negative.
-        ss.J_couplings = -ss.J_couplings
-        self.assertEqual(pairs(J_threshold=136.27), {"Spins 0-3"})
-
-        # No trace is made when no pair remains.
-        self.assertEqual(pairs(J_threshold=200), set())
 
     def test_planar_frame(self):
         """

@@ -52,8 +52,8 @@ LAYER_NAMES = {
     "grid": "Grid",
 }
 
-# Colour of the coupling lines, the first of the Matplotlib tab colours.
-COUPLING_COLOUR = "#1f77b4"
+# Colour of the coupling lines, the orange of the Matplotlib tab colours.
+COUPLING_COLOUR = "#ff7f0e"
 
 # Number of points along each coupling line, so that the line can be hovered over anywhere.
 LINE_POINTS = 21
@@ -319,9 +319,6 @@ def _efg_traces(
 
 def _coupling_traces(
     spin_system: SpinSystem,
-    J_threshold: float,
-    dd_threshold: float,
-    distance_threshold: float,
 ) -> list:
     """
     Make the line traces that join the pairs of spins.
@@ -330,17 +327,11 @@ def _coupling_traces(
     ----------
     spin_system : SpinSystem
         Spin system to be drawn.
-    J_threshold : float
-        Pairs whose J coupling is smaller in magnitude than this value (in Hz) are left out.
-    dd_threshold : float
-        Pairs whose dipolar coupling is smaller in magnitude than this value (in Hz) are left out.
-    distance_threshold : float
-        Pairs farther apart than this value (in Å) are left out.
 
     Returns
     -------
     list
-        One Plotly trace with a dotted line for each remaining pair. Hovering over a line shows the distance and the
+        One Plotly trace with a dotted line for each pair. Hovering over a line shows the distance and the
         couplings of the pair.
     """
     import plotly.graph_objects as go
@@ -350,16 +341,12 @@ def _coupling_traces(
     J = spin_system.J_couplings
     dd = dd_constants(spin_system) / (2*np.pi)
 
-    # A pair has to pass all three thresholds.
-    shown = (np.abs(J) >= J_threshold) & (np.abs(dd) >= dd_threshold) & (distances <= distance_threshold)
-    pairs = [(i, j) for i in range(spin_system.nspins) for j in range(i) if shown[i, j]]
-
     # Plotly's 'dash' style appears dotted in a 3D figure, whereas its 'dot' style is too fine to be seen as such.
     line = dict(color=COUPLING_COLOUR, width=5, dash="dash")
 
     # Draw each pair as its own trace, because the dashes would grow with the length of a joint trace.
     traces = []
-    for i, j in pairs:
+    for i, j in [(i, j) for i in range(spin_system.nspins) for j in range(i)]:
         points = np.round(np.linspace(spin_system.xyz[i], spin_system.xyz[j], LINE_POINTS), 4)
 
         # Every point of the line carries the description of the pair.
@@ -555,9 +542,6 @@ def plot_spin_system(
     isotropic: bool=False,
     shielding_scale: float | None=None,
     efg_scale: float | None=None,
-    J_threshold: float=0,
-    dd_threshold: float=0,
-    distance_threshold: float=np.inf,
 ) -> go.Figure:
     """
     Plot a spin system and its interactions as an interactive three-dimensional figure.
@@ -599,12 +583,6 @@ def plot_spin_system(
     efg_scale : float, default=None
         Length in Å that corresponds to a field gradient of 1 atomic unit. By default the largest EFG surface has
         a radius of 0.8 Å.
-    J_threshold : float, default=0
-        Pairs whose J coupling is smaller in magnitude than this value (in Hz) get no line.
-    dd_threshold : float, default=0
-        Pairs whose dipolar coupling is smaller in magnitude than this value (in Hz) get no line.
-    distance_threshold : float, default=np.inf
-        Pairs farther apart than this value (in Å) get no line.
 
     Returns
     -------
@@ -625,7 +603,7 @@ def plot_spin_system(
     layers = {
         "shielding": _shielding_traces(spin_system, isotropic, shielding_scale),
         "efg": _efg_traces(spin_system, efg_scale),
-        "couplings": _coupling_traces(spin_system, J_threshold, dd_threshold, distance_threshold),
+        "couplings": _coupling_traces(spin_system),
     }
 
     # The structure is always visible, the layers are switched on in the legend.

@@ -5,9 +5,9 @@
 draws an interactive three-dimensional figure of the molecule, with shielding
 and electric-field-gradient surfaces, coupling lines that report the distance,
 J coupling and dipolar coupling of each pair on hovering, and a coordinate grid
-as layers that are switched on in the legend. Thresholds leave out weakly
-coupled and distant pairs. It needs Plotly (`pip install spinguin[visualisation]`), which is not a
-dependency of the package.
+as layers that are switched on in the legend. It needs Plotly
+(`pip install spinguin[visualisation]`), which is not a dependency of the
+package.
 - Fixed the sign of the shielding interaction tensors, which are now
 `gamma B sigma`, as required by `H = -gamma I.(1 - sigma).B`. This changes the
 sign of the DD-CSA and Q-CSA cross-correlated terms in the Redfield relaxation
