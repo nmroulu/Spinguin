@@ -208,6 +208,12 @@ def propagator_to_rotframe(
     -------
     P_rot : ndarray or csc_array
         Time propagator transformed into the rotating frame.
+
+    Raises
+    ------
+    ValueError
+        Raised if ``unit`` is invalid, or if ``unit`` is ``'Hz'`` and the magnetic field is zero. At zero field, the
+        default ``'ppm'`` leaves the propagator in the laboratory frame.
     """
 
     # Replace a missing centre-frequency dictionary with an empty mapping.

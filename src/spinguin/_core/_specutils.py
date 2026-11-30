@@ -193,11 +193,15 @@ def offset_to_chemical_shift(
     ------
     ValueError
         Raised if no magnetic field is supplied and no default value has been
-        configured.
+        configured, or if the magnetic field is zero.
     """
 
     # Evaluate the magnitude of the reference frequency at zero chemical shift.
     reference_frequency = np.abs(resonance_frequency(isotope, B=B))
+
+    # Refuse zero field, where the chemical-shift scale is undefined.
+    if reference_frequency == 0:
+        raise ValueError("A frequency offset in Hz cannot be converted to ppm at zero magnetic field.")
 
     # Scale the offset by the reference frequency.
     return frequency_to_chemical_shift(offset, 0, reference_frequency)
@@ -236,8 +240,8 @@ def spectral_width_to_dwell_time(
     ------
     ValueError
         Raised if ``unit`` is invalid, if the isotope is missing for a width in
-        ppm, or if no magnetic field is supplied and no default value has been
-        configured.
+        ppm, if no magnetic field is supplied and no default value has been
+        configured, or if the width is in ppm and the magnetic field is zero.
     """
 
     # Convert the spectral width to Hz.
@@ -255,6 +259,10 @@ def spectral_width_to_dwell_time(
         if B is None:
             require(parameters, "magnetic_field", "calculating dwell time")
             B = parameters.magnetic_field
+
+        # Refuse zero field, where a width in ppm has no value in Hz.
+        if B == 0:
+            raise ValueError("A spectral width in ppm is undefined at zero magnetic field. Give the width in Hz.")
 
         # Scale the width in ppm by the Larmor frequency of the isotope.
         spectral_width_hz = np.abs(
@@ -311,12 +319,18 @@ def spectral_axis(
     Raises
     ------
     ValueError
-        Raised if ``unit`` is invalid, or if no magnetic field is supplied and
-        no default value has been configured.
+        Raised if ``unit`` is invalid, if no magnetic field is supplied and no
+        default value has been configured, or if the magnetic field is zero.
     """
 
     # Evaluate the signed Larmor frequency of the isotope at zero shift.
     larmor_frequency = resonance_frequency(isotope, B=B)
+
+    # Refuse zero field, where the orientation of the axis is undefined.
+    if larmor_frequency == 0:
+        raise ValueError(
+            "The spectral axis is undefined at zero magnetic field. Use the frequencies returned by 'spectrum'."
+        )
 
     # Orient the frequencies so that they increase with the chemical shift.
     offsets = frequencies * np.sign(larmor_frequency)

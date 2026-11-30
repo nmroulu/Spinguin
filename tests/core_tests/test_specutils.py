@@ -194,3 +194,48 @@ class TestSpecutils(unittest.TestCase):
         # Check that a length that would truncate the signal is rejected.
         with self.assertRaises(ValueError):
             sg.spectrum(signal, dt, zero_fill=64)
+
+    def test_zero_field(self):
+        """
+        Test that the helpers tied to the Larmor frequency refuse zero field, and that the rotating frame in ppm leaves
+        the propagator unchanged there.
+        """
+        # Set the global parameters to zero field.
+        sg.parameters.default()
+        sg.parameters.verbose = False
+        sg.parameters.magnetic_field = 0
+
+        # Build a J-coupled spin pair and its laboratory-frame propagator.
+        ss = build_spin_system(["1H", "13C"], 2)
+        ss.chemical_shifts = [2.0, 50.0]
+        ss.J_couplings = [[0, 0], [140, 0]]
+        L = -1j * sg.hamiltonian(ss)
+        P = sg.propagator(L, 1e-3)
+
+        # Check that a conversion from Hz to ppm is refused, also for a zero offset.
+        for offset in [0.0, 5.0]:
+            with self.assertRaises(ValueError):
+                sg.offset_to_chemical_shift(offset, "1H")
+
+        # Check that a spectral width is refused in ppm but accepted in Hz.
+        with self.assertRaises(ValueError):
+            sg.spectral_width_to_dwell_time(1.0, "1H")
+        self.assertAlmostEqual(sg.spectral_width_to_dwell_time(500.0, unit="Hz"), 1/500.0, places=15)
+
+        # Check that the spectral axis is refused in both units.
+        for unit in ["ppm", "Hz"]:
+            with self.assertRaises(ValueError):
+                sg.spectral_axis(np.arange(3.0), "1H", 0.0, unit=unit)
+
+        # Check that the rotating-frame Liouvillian is refused in both units.
+        for unit in ["ppm", "Hz"]:
+            with self.assertRaises(ValueError):
+                sg.rotating_frame(ss, L, "1H", 0.0, unit=unit)
+
+        # Check that the propagator transformation is refused in Hz.
+        with self.assertRaises(ValueError):
+            sg.propagator_to_rotframe(ss, P, 1e-3, {"1H": 0.0}, unit="Hz")
+
+        # Check that the transformation in ppm leaves the propagator unchanged.
+        P_rot = sg.propagator_to_rotframe(ss, P, 1e-3, {"1H": 2.0})
+        self.assertLess(abs(P_rot - P).max(), 1e-12)

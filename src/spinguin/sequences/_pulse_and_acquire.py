@@ -23,6 +23,11 @@ def pulse_and_acquire(
     """
     Perform a simple pulse-and-acquire experiment.
 
+    The sequence assumes a high magnetic field. It starts from the thermal equilibrium state at the field of the
+    simulation, which has no appreciable polarisation at zero field, and records the signal in the rotating frame of
+    the observed isotope, which is not defined there. A zero-field experiment needs a different preparation, such as a
+    sudden drop from a polarising field.
+
     This experiment requires the following spin system properties to be defined:
 
     - ``spin_system.basis``: must be built
@@ -65,7 +70,8 @@ def pulse_and_acquire(
     ValueError
         Propagated if the underlying Hamiltonian, relaxation, or equilibrium
         state calculations are missing required settings, or if the requested
-        isotope is not present in the spin system.
+        isotope is not present in the spin system. Also raised if ``unit`` is ``'Hz'`` and the magnetic field is
+        zero.
     """
 
     # Construct the Liouvillian governing the spin dynamics.

@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- At zero magnetic field, `rotating_frame`, `spectral_axis`,
+`offset_to_chemical_shift`, the Hz option of `propagator_to_rotframe` and
+`pulse_and_acquire`, and the ppm option of `spectral_width_to_dwell_time` raise
+a `ValueError`. Before, they returned invalid values, raised a division error or
+never returned.
+- Documented that `pulse_and_acquire` assumes a high magnetic field.
 - Added the `zero_fill` argument to `spectrum` and `fourier_transform`, the
 total number of points after zero filling.
 - Removed the unreachable two-value symmetric-top branch of the rotational

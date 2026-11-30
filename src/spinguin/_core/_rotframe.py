@@ -122,6 +122,11 @@ def rotating_frame(
     -------
     L_rot : ndarray or csc_array
         Liouvillian superoperator in the rotating frame.
+
+    Raises
+    ------
+    ValueError
+        Raised if the isotopes, orders, centre frequencies or unit are invalid, or if the magnetic field is zero.
     """
 
     # Report the start of the rotating-frame transformation.
@@ -187,6 +192,12 @@ def rotating_frame(
         )
         for isotope, center_frequency in zip(isotopes, center_frequencies)
     ]
+
+    # Refuse a vanishing frame frequency, whose period is infinite.
+    if any(freq == 0 for freq in freqs):
+        raise ValueError(
+            "The rotating frame is undefined at zero magnetic field. Use the laboratory-frame Liouvillian."
+        )
 
     # Build the Hamiltonians associated with the requested rotating frames.
     H0s = []
