@@ -6,6 +6,17 @@ total number of points after zero filling.
 - Removed the unreachable two-value symmetric-top branch of the rotational
 diffusion generator. A symmetric top is given with three correlation times, two
 of them equal.
+- Documented the sign convention and units of the electric field gradient input.
+- Removed `relaxation.sr2k = True` from the pyridine spectrum, inversion-recovery
+and advanced SABRE examples, which counted scalar relaxation of the second
+kind twice. Their stored outputs predate this change.
+- Corrected the documented default of `relaxation.antisymmetric` and
+`relaxation.thermalization`, which is `True` for both.
+- Documented that `relaxation.sr2k` is for evaluating the Abragam estimate of
+scalar relaxation of the second kind and should stay off in simulations: with
+the quadrupolar nucleus and its J couplings in the spin system, the relaxation
+already follows from the spin dynamics and the option counts it twice. The
+behaviour of the option is unchanged.
 - Added the optional `spinguin.visualisation` subpackage. `plot_spin_system`
 draws an interactive three-dimensional figure of the molecule, with shielding
 and electric-field-gradient surfaces, coupling lines that report the distance,

@@ -112,10 +112,12 @@ def _Q_prefactor(S: float, Q_moment: float) -> float:
     
     return Q_prefactor
 
-# TODO: Confirm the sign convention of the quadrupolar interaction.
 def Q_intr_tensors(spin_system: SpinSystem) -> np.ndarray:
     """
     Calculate quadrupolar interaction tensors for a spin system.
+
+    The tensors are those of ``H = e Q / (2 S (2S - 1) hbar) I.V.I``, where ``V`` holds the second derivatives of
+    the electrostatic potential at the nucleus.
 
     Parameters
     ----------
@@ -126,10 +128,11 @@ def Q_intr_tensors(spin_system: SpinSystem) -> np.ndarray:
     Returns
     -------
     ndarray
-        Quadrupolar interaction tensors for each nucleus in the spin system.
+        Quadrupolar interaction tensors for each nucleus in the spin system in rad/s.
     """
 
-    # Convert the electric field gradients from atomic units to ``V/m^2``.
+    # Convert the electric field gradients from atomic units to ``V/m^2``. The minus sign cancels that of the
+    # prefactor.
     efg = -9.7173624292e21 * spin_system.efg
 
     # Evaluate the quadrupolar coupling prefactors for all spins.

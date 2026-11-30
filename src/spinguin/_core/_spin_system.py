@@ -467,6 +467,11 @@ class SpinSystem:
         """
         Electric-field-gradient tensors for quadrupolar relaxation.
 
+        Each tensor holds the second derivatives of the electrostatic potential at the nucleus,
+        ``V_ij = d^2 V / dx_i dx_j``, in atomic units (Eh/(e a0^2)), as in the raw EFG matrix of ORCA. With the
+        principal component ``V_zz`` of largest magnitude, ``e Q V_zz / h`` is the quadrupole coupling constant,
+        including its sign.
+
         - If ``ArrayLike``: A 3D array of size (nspins, 3, 3) containing the 3x3
           EFG tensors in atomic units.
         - If ``str``: Path to the file containing the EFG tensors.

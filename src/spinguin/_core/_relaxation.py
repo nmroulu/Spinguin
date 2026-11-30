@@ -696,6 +696,9 @@ def _sop_R_sr2k(
     """
     Calculate scalar relaxation of the second kind from Abragam's formula.
 
+    The quadrupolar nuclei stay in the spin system, so their relaxation and J couplings already produce the same
+    relaxation in the spin dynamics. Adding this contribution therefore counts it twice.
+
     Parameters
     ----------
     spin_system : SpinSystem
@@ -860,6 +863,9 @@ def relaxation(spin_system: SpinSystem) -> np.ndarray | sp.csc_array:
     If ``sr2k`` is requested, the following must be set:
 
     - parameters.magnetic_field
+
+    Note that ``sr2k`` counts scalar relaxation of the second kind twice if the Hamiltonian contains the J couplings
+    of the quadrupolar nuclei, see ``spin_system.relaxation.sr2k``.
 
     If ``thermalization`` is requested, the following must be set:
 

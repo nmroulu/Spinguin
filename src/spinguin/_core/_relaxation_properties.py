@@ -139,7 +139,7 @@ class RelaxationProperties:
         Return whether antisymmetric interaction tensors are included.
 
         This option applies to Redfield relaxation theory. The default value is
-        ``False``.
+        ``True``.
         """
 
         return self._antisymmetric
@@ -200,9 +200,13 @@ class RelaxationProperties:
     @property
     def sr2k(self) -> bool:
         """
-        Return whether scalar relaxation of the second kind is included.
+        Return whether scalar relaxation of the second kind is added from Abragam's formula.
 
-        The default value is ``False``.
+        The default value is ``False``, and it should stay so in simulations. The formula is evaluated from the
+        relaxation times and J couplings of the quadrupolar nuclei of the spin system. With these J couplings in the
+        Hamiltonian, which is the default, the spin dynamics already produces scalar relaxation of the second kind,
+        with either relaxation theory, so the option adds the same rates a second time. Use it only to evaluate the
+        Abragam estimate itself, for example to compare it with the spin dynamics.
         """
 
         return self._sr2k
@@ -387,7 +391,7 @@ class RelaxationProperties:
         """
         Return whether Levitt-di Bari thermalization is applied.
 
-        The default value is ``False``.
+        The default value is ``True``.
         """
 
         return self._thermalization
