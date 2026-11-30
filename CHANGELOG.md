@@ -3,6 +3,9 @@
 ## Unreleased
 - Added the `zero_fill` argument to `spectrum` and `fourier_transform`, the
 total number of points after zero filling.
+- Removed the unreachable two-value symmetric-top branch of the rotational
+diffusion generator. A symmetric top is given with three correlation times, two
+of them equal.
 - Added the optional `spinguin.visualisation` subpackage. `plot_spin_system`
 draws an interactive three-dimensional figure of the molecule, with shielding
 and electric-field-gradient surfaces, coupling lines that report the distance,

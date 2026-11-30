@@ -373,13 +373,7 @@ def _rot_diff_gen(spin_system: SpinSystem) -> dict:
             D = 1 / (tau_cl * l * (l + 1))
             G[l] = D * (Jx @ Jx + Jy @ Jy + Jz @ Jz)
 
-        # Assemble the symmetric-top rotational diffusion generator.
-        elif len(tau_c) == 2:
-            D1 = 1 / (tau_cl[0] * l * (l + 1))
-            D2 = 1 / (tau_cl[1] * l * (l + 1))
-            G[l] = D1 * Jz @ Jz + D2 * (Jx @ Jx + Jy @ Jy)
-
-        # Assemble the fully anisotropic rotational diffusion generator.
+        # Assemble the anisotropic rotational diffusion generator, which includes the symmetric top.
         else:
             D1 = 1 / (tau_cl[0] * l * (l + 1))
             D2 = 1 / (tau_cl[1] * l * (l + 1))
