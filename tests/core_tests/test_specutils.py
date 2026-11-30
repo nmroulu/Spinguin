@@ -169,3 +169,28 @@ class TestSpecutils(unittest.TestCase):
         # Check that an invalid unit is rejected.
         with self.assertRaises(ValueError):
             sg.spectral_axis(freqs, "1H", 0.0, unit="MHz")
+
+    def test_spectrum_zero_fill(self):
+        """
+        Test that zero filling equals padding the signal with zeros, keeps the points of the original frequency grid
+        and refuses a length shorter than the signal.
+        """
+        # Build a decaying complex signal.
+        dt = 1e-3
+        t = sg.time_axis(128, dt)
+        signal = np.exp((2j*np.pi*50 - 20)*t)
+
+        # Compare with the transform of the explicitly padded signal.
+        freqs, spec = sg.spectrum(signal, dt, zero_fill=512)
+        freqs_ref, spec_ref = sg.spectrum(np.pad(signal, (0, 384)), dt)
+        np.testing.assert_allclose(freqs, freqs_ref)
+        np.testing.assert_allclose(spec, spec_ref, atol=1e-12)
+
+        # Every fourth point lies on the grid of the unpadded spectrum.
+        freqs_short, spec_short = sg.spectrum(signal, dt)
+        np.testing.assert_allclose(freqs[::4], freqs_short)
+        np.testing.assert_allclose(spec[::4], spec_short, atol=1e-12)
+
+        # Check that a length that would truncate the signal is rejected.
+        with self.assertRaises(ValueError):
+            sg.spectrum(signal, dt, zero_fill=64)

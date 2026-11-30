@@ -20,6 +20,7 @@ def fourier_transform(
     signal: np.ndarray,
     dt: float,
     normalize: bool=True,
+    zero_fill: int | None=None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     Compute the discrete Fourier transform of a time-domain signal.
@@ -35,6 +36,11 @@ def fourier_transform(
         Time step between consecutive samples in the signal.
     normalize : bool, default=True
         Whether to normalise the Fourier transform.
+    zero_fill : int, default=None
+        Total number of points after zero filling, at least the number of points of the signal. The signal is
+        padded with zeros before the transform, which interpolates the spectrum onto a finer frequency grid
+        without adding resolution. A signal that has not decayed gives oscillations around the lines. By default
+        no zeros are added.
 
     Returns
     -------
@@ -43,13 +49,25 @@ def fourier_transform(
     fft_signal : ndarray
         Fourier-transformed signal in the frequency domain. If ``normalize``
         is ``True``, the result is scaled by the sampling interval.
+
+    Raises
+    ------
+    ValueError
+        Raised if ``zero_fill`` is smaller than the number of points of the signal.
     """
 
-    # Construct the unshifted frequency axis.
-    freqs = np.fft.fftfreq(len(signal), dt)
+    # Transform the signal as it is unless zero filling is requested.
+    npoints = len(signal) if zero_fill is None else zero_fill
 
-    # Evaluate the discrete Fourier transform of the signal.
-    fft_signal = np.fft.fft(signal)
+    # Refuse a length that would cut off the end of the signal.
+    if npoints < len(signal):
+        raise ValueError("'zero_fill' must be at least the number of points of the signal.")
+
+    # Construct the unshifted frequency axis.
+    freqs = np.fft.fftfreq(npoints, dt)
+
+    # Evaluate the discrete Fourier transform, padding the end of the signal with zeros.
+    fft_signal = np.fft.fft(signal, n=npoints)
 
     # Apply the sampling-interval normalisation when requested.
     if normalize:
@@ -67,6 +85,7 @@ def spectrum(
     dt: float,
     normalize: bool=True,
     part: Literal["real", "imag"]="real",
+    zero_fill: int | None=None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     Return one component of the Fourier-domain spectrum.
@@ -81,6 +100,11 @@ def spectrum(
         Whether to normalise the Fourier transform.
     part : {'real', 'imag'}
         Selects which component of the Fourier transform to return.
+    zero_fill : int, default=None
+        Total number of points after zero filling, at least the number of points of the signal. The signal is
+        padded with zeros before the transform, which interpolates the spectrum onto a finer frequency grid
+        without adding resolution. A signal that has not decayed gives oscillations around the lines. By default
+        no zeros are added.
 
     Returns
     -------
@@ -88,10 +112,15 @@ def spectrum(
         Frequency axis corresponding to the Fourier-transformed signal.
     spectrum_part : ndarray
         Selected real or imaginary component of the Fourier-domain signal.
+
+    Raises
+    ------
+    ValueError
+        Raised if ``part`` is invalid, or if ``zero_fill`` is smaller than the number of points of the signal.
     """
 
     # Compute the shifted Fourier transform of the input signal.
-    freqs, fft_signal = fourier_transform(signal, dt, normalize=normalize)
+    freqs, fft_signal = fourier_transform(signal, dt, normalize=normalize, zero_fill=zero_fill)
 
     # Extract the requested component of the transformed signal.
     if part == "real":
