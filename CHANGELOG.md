@@ -1,6 +1,14 @@
 # Changelog
 
 ## Unreleased
+- Added vector plots to `spinguin.visualisation`. `vector_components` gives the
+coefficients of three operators in a series of states, such as the magnetisation
+of a spin during a pulse. `plot_vector` draws one or several such vectors inside
+a sphere, with the fading trails of their tips, next to their components, as an
+interactive figure with a slider and a button that plays repeatedly or pauses,
+at a speed set by `duration` (Plotly).
+`save_vector_movie` saves the same as a video file (Matplotlib, and FFmpeg for
+other formats than GIF). Matplotlib is added to the `visualisation` extra.
 - At zero magnetic field, `rotating_frame`, `spectral_axis`,
 `offset_to_chemical_shift`, the Hz option of `propagator_to_rotframe` and
 `pulse_and_acquire`, and the ppm option of `spectral_width_to_dwell_time` raise

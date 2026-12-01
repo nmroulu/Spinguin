@@ -1,14 +1,22 @@
 """
-Optional molecular visualisation in Spinguin.
+Optional visualisation in Spinguin.
 
-This package draws a spin system and its interactions as an interactive
-three-dimensional figure. It requires Plotly, which is not a dependency of
-Spinguin and is imported only when a figure is made. It can be installed with
+This package draws a spin system and its interactions in three dimensions, and
+the time evolution of states as vectors in the space of three operators, as an
+interactive figure or as a movie. The figures require Plotly and the movies
+Matplotlib. Neither is a dependency of Spinguin, and each is imported only when
+it is used. Both can be installed with
 ``pip install spinguin[visualisation]``.
 """
 
 from ._plot_spin_system import plot_spin_system
+from ._plot_vector import plot_vector
+from ._save_vector_movie import save_vector_movie
+from ._vector import vector_components
 
 __all__ = [
     "plot_spin_system",
+    "plot_vector",
+    "save_vector_movie",
+    "vector_components",
 ]

@@ -1,14 +1,18 @@
 """
-Tests for the optional molecular visualisation.
+Tests for the optional visualisation.
 """
 
 import importlib.util
+import os
+import tempfile
 import unittest
 
 import numpy as np
 
 import spinguin as sg
 from spinguin.visualisation._plot_spin_system import _bond_pairs, _tensor_surface
+from spinguin.visualisation._plot_vector import FRAME_RATE, REPEATS, SLIDER_STEPS, TRAIL_POINTS
+from spinguin.visualisation._vector import _cone_mesh, _trail
 
 @unittest.skipUnless(importlib.util.find_spec("plotly"), "Plotly is not installed")
 class TestVisualisation(unittest.TestCase):
@@ -170,3 +174,221 @@ class TestVisualisation(unittest.TestCase):
         self.assertLess(others.opacity, 1)
         # The last atom of both traces is a proton.
         self.assertEqual(others.marker.size[-1], spins.marker.size[-1])
+
+
+class TestVectorComponents(unittest.TestCase):
+    """
+    Test the parts of the vector plots that need neither Plotly nor Matplotlib.
+    """
+
+    def test_pulse(self):
+        """
+        Test that a pulse about y turns the vector of one spin from z towards x.
+        """
+        sg.parameters.default()
+        ss = sg.SpinSystem(["1H"])
+        ss.basis.build()
+
+        # Apply pulses of increasing angle to the z state.
+        rho = sg.state(ss, "I(z, 0)")
+        angles = np.array([0, 30, 90, 180])
+        states = [sg.pulse(ss, "I(y, 0)", angle) @ rho for angle in angles]
+
+        components = sg.visualisation.vector_components(ss, states, ["I(x, 0)", "I(y, 0)", "I(z, 0)"])
+        radians = np.deg2rad(angles)
+        expected = np.column_stack([np.sin(radians), np.zeros(4), np.cos(radians)])
+        self.assertTrue(np.allclose(components, expected))
+
+    def test_operator_states(self):
+        """
+        Test that the components are the coefficients of the operators for any size of the spin system.
+        """
+        sg.parameters.default()
+        for isotopes in [["1H", "13C"], ["1H", "13C", "1H"]]:
+            ss = sg.SpinSystem(isotopes)
+            ss.basis.max_spin_order = len(isotopes)
+            ss.basis.build()
+
+            # Make two operators that are sums of operator strings and mix them with known coefficients.
+            A_1 = sg.state(ss, "I(x, 0) * I(x, 1)") + sg.state(ss, "I(y, 0) * I(y, 1)")
+            A_2 = (sg.state(ss, "I(z, 0)") - sg.state(ss, "I(z, 1)"))/2
+            rho = 0.3*A_1 - 0.7*A_2
+
+            components = sg.visualisation.vector_components(ss, [rho], [A_1, A_2, "I(z, 0)"])
+            self.assertTrue(np.allclose(components, [[0.3, -0.7, -0.35]]))
+
+    def test_trail(self):
+        """
+        Test the points and the fading of the trail with and without a length.
+        """
+        values = np.arange(10)*0.1
+
+        # The whole history fades towards the first point.
+        indices, opacities = _trail(values, 4, None)
+        self.assertTrue(np.array_equal(indices, np.arange(5)))
+        self.assertTrue(np.allclose(opacities, [0, 0.25, 0.5, 0.75, 1]))
+
+        # A trail with a length vanishes at its oldest edge.
+        indices, opacities = _trail(values, 7, 0.3)
+        self.assertTrue(np.array_equal(indices, [4, 5, 6, 7]))
+        self.assertTrue(np.allclose(opacities, [0, 1/3, 2/3, 1]))
+
+        # Before the trail has its full length, its first point is still visible.
+        indices, opacities = _trail(values, 1, 0.3)
+        self.assertTrue(np.allclose(opacities, [2/3, 1]))
+
+        # A trail of zero length is the current point.
+        indices, opacities = _trail(values, 7, 0)
+        self.assertTrue(np.array_equal(indices, [7]) and np.allclose(opacities, [1]))
+
+        # Thinning keeps the last point, and a single point is fully visible.
+        self.assertTrue(np.array_equal(_trail(values, 9, None, 4)[0], [0, 4, 8, 9]))
+        self.assertTrue(np.allclose(_trail(values, 0, None)[1], [1]))
+
+    def test_cone_mesh(self):
+        """
+        Test that the head of a short vector does not reach beyond the origin and that a zero vector has no head.
+        """
+        # A long vector: the apex is at its end and the base one head length below.
+        vertices, triangles = _cone_mesh(np.array([0.0, 0.0, 1.0]), 0.2, 0.05)
+        self.assertTrue(np.allclose(vertices[:2], [[0, 0, 1], [0, 0, 0.8]]))
+        self.assertEqual(triangles.max(), len(vertices) - 1)
+
+        # A vector shorter than the head: the base is at the origin.
+        vertices, _ = _cone_mesh(np.array([0.0, 0.0, 0.1]), 0.2, 0.05)
+        self.assertTrue(np.allclose(vertices[1], 0))
+        self.assertTrue(np.allclose(np.hypot(vertices[2:, 0], vertices[2:, 1]), 0.025))
+
+        # A vanishing vector gives a cone of zero size.
+        vertices, _ = _cone_mesh(np.zeros(3), 0.2, 0.05)
+        self.assertTrue(np.allclose(vertices, 0))
+
+
+def _precession(npoints: int) -> np.ndarray:
+    """
+    Make the components of a vector that turns a quarter of a circle from x to y.
+
+    Parameters
+    ----------
+    npoints : int
+        Number of points.
+
+    Returns
+    -------
+    ndarray
+        Components of the vector, one row for each point.
+    """
+    angles = np.linspace(0, np.pi/2, npoints)
+    return np.column_stack([np.cos(angles), np.sin(angles), np.zeros(npoints)])
+
+
+@unittest.skipUnless(importlib.util.find_spec("plotly"), "Plotly is not installed")
+class TestPlotVector(unittest.TestCase):
+    """
+    Test the interactive vector figure.
+    """
+
+    def test_slider_and_trail(self):
+        """
+        Test that a frame moves the vector to its point and that the trail grows up to it.
+        """
+        figure = sg.visualisation.plot_vector(_precession(4), values=[0, 1, 2, 3], xlabel="Time (s)")
+        self.assertEqual(len(figure.frames), 4)
+        self.assertEqual(figure.layout.xaxis.title.text, "Time (s)")
+
+        # The vector of the last frame points along y, and the shaft ends at the base of the head.
+        trail, shaft, head = figure.frames[-1].data[:3]
+        self.assertTrue(np.allclose([head.x[0], head.y[0], head.z[0]], [0, 1, 0]))
+        self.assertTrue(np.allclose([shaft.x[1], shaft.y[1], shaft.z[1]], [head.x[1], head.y[1], head.z[1]]))
+
+        # The trail has all points up to the current one, or only those within its length, and fades with their age.
+        self.assertEqual(len(trail.x), 4)
+        self.assertEqual(len(figure.frames[1].data[0].x), 2)
+        self.assertTrue(np.allclose(trail.line.color, [0, 1/3, 2/3, 1]))
+        figure = sg.visualisation.plot_vector(_precession(9), trail=4)
+        self.assertTrue(np.allclose(figure.frames[-1].data[0].line.color, [0, 0.25, 0.5, 0.75, 1]))
+
+    def test_playing(self):
+        """
+        Test that one button plays the series repeatedly and that the duration sets the speed.
+        """
+        figure = sg.visualisation.plot_vector(_precession(100), duration=20)
+        button = figure.layout.updatemenus[0]
+        self.assertEqual((len(figure.layout.updatemenus), len(button.buttons), button.active), (1, 1, -1))
+        self.assertEqual(list(button.buttons[0].args2[0]), [None])
+
+        # All points are played, 200 ms apart, again and again.
+        series = list(button.buttons[0].args[0])
+        self.assertEqual((len(figure.frames), len(series)), (100, REPEATS*100))
+        self.assertEqual(series[:2] + series[100:102], ["0", "1", "0", "1"])
+        self.assertEqual(button.buttons[0].args[1]["frame"]["duration"], 200)
+
+        # A shorter duration uses fewer frames, so that the browser can keep up.
+        figure = sg.visualisation.plot_vector(_precession(100), duration=2)
+        self.assertEqual(len(figure.frames), 2*FRAME_RATE)
+        self.assertEqual(figure.layout.updatemenus[0].buttons[0].args[1]["frame"]["duration"], round(1000/FRAME_RATE))
+        self.assertEqual((figure.frames[0].name, figure.frames[-1].name), ("0", "99"))
+
+    def test_long_series(self):
+        """
+        Test that long series are thinned for the slider and the trail but keep their first and last points.
+        """
+        npoints = 3*TRAIL_POINTS
+        figure = sg.visualisation.plot_vector(_precession(npoints), duration=100)
+        self.assertEqual(len(figure.frames), SLIDER_STEPS)
+        self.assertEqual((figure.frames[0].name, figure.frames[-1].name), ("0", str(npoints - 1)))
+        trail = figure.frames[-1].data[0]
+        self.assertLessEqual(len(trail.x), TRAIL_POINTS + 1)
+        self.assertTrue(np.allclose([trail.x[0], trail.y[-1]], [1, 1]))
+
+    def test_several_vectors(self):
+        """
+        Test that each vector has its own component plot and colour and that the components share legend entries.
+        """
+        vectors = [_precession(5), 0.5*_precession(5)[:, [1, 0, 2]]]
+        figure = sg.visualisation.plot_vector(vectors, vector_names=["I", "S"])
+
+        # The titles of the two component plots name the vectors.
+        self.assertEqual([annotation.text for annotation in figure.layout.annotations], ["I", "S"])
+        legend = [trace.name for trace in figure.data if trace.name and trace.showlegend is not False]
+        self.assertEqual(legend, ["r1", "r2", "r3", "I", "S"])
+
+        # Three traces of each vector on the sphere and two on each component plot move.
+        self.assertEqual(len(figure.frames[0].data), 10)
+        heads = [trace for trace in figure.frames[-1].data if trace.type == "mesh3d"]
+        self.assertTrue(np.allclose([heads[1].x[0], heads[1].y[0]], [0.5, 0]))
+        self.assertNotEqual(heads[0].color, heads[1].color)
+
+    def test_rotation_axis(self):
+        """
+        Test that the rotation axis is drawn only when it is given, with the length of the radius of the sphere.
+        """
+        names = [trace.name for trace in sg.visualisation.plot_vector(_precession(3)).data]
+        self.assertNotIn("Rotation axis", names)
+
+        figure = sg.visualisation.plot_vector(_precession(3), axis=[0, 0, 628.3])
+        trace = [trace for trace in figure.data if trace.name == "Rotation axis"][0]
+        self.assertTrue(np.allclose(trace.z, [0, 1]))
+
+
+@unittest.skipUnless(importlib.util.find_spec("matplotlib"), "Matplotlib is not installed")
+class TestSaveVectorMovie(unittest.TestCase):
+    """
+    Test the vector movie.
+    """
+
+    def test_gif(self):
+        """
+        Test that a movie of two vectors is written with the requested number of frames and size.
+        """
+        from PIL import Image
+
+        vectors = [_precession(5), 0.5*_precession(5)]
+        with tempfile.TemporaryDirectory() as folder:
+            filename = os.path.join(folder, "movie.gif")
+            sg.visualisation.save_vector_movie(vectors, filename, axis=[0, 0, 1], trail=2, duration=1, fps=4, dpi=40)
+            with Image.open(filename) as movie:
+                self.assertEqual(movie.n_frames, 4)
+                # A loop count of zero repeats the GIF endlessly.
+                self.assertEqual(movie.info["loop"], 0)
+                self.assertEqual(movie.size, (480, 256))

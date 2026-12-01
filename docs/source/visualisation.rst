@@ -3,7 +3,7 @@
 Visualisation
 =============
 
-This section documents the optional molecular visualisation of Spinguin.
+This section documents the optional visualisation of Spinguin.
 
 .. automodule:: spinguin.visualisation
    :members:
