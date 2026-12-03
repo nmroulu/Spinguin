@@ -8,7 +8,7 @@ coordinates, and Cartesian interaction tensors from files.
 import numpy as np
 
 
-def read_array(file_path: str, data_type: type) -> np.ndarray:
+def read_array(file_path: str, data_type: type, ndmin: int=1) -> np.ndarray:
     """
     Read a whitespace-separated text file into a NumPy array.
 
@@ -18,6 +18,9 @@ def read_array(file_path: str, data_type: type) -> np.ndarray:
         Path to the file to be read.
     data_type : type
         Data type of the values to be read, for example `float` or `str`.
+    ndmin : int, default=1
+        Minimum number of dimensions of the array, so that a file of a single
+        spin keeps the shape of the quantity (1 for a list, 2 for a matrix).
 
     Returns
     -------
@@ -29,7 +32,7 @@ def read_array(file_path: str, data_type: type) -> np.ndarray:
     with open(file_path, 'r', encoding='utf-8') as file:
 
         # Read the whitespace-separated values into an array.
-        value_array = np.loadtxt(file, delimiter=None, dtype=data_type)
+        value_array = np.loadtxt(file, delimiter=None, dtype=data_type, ndmin=ndmin)
 
     return value_array
 

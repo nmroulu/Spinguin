@@ -73,3 +73,26 @@ class TestInteractions(unittest.TestCase):
             shifted = sg.resonance_frequency(isotope, delta=-sigma, unit="rad/s")
             bare = sg.resonance_frequency(isotope, unit="rad/s")
             self.assertTrue(np.allclose(tensors[spin], (shifted - bare)*np.eye(3)))
+
+    def test_Q_intr_tensors_signed_moment(self):
+        """
+        Test that the quadrupolar tensors of nuclei with a negative quadrupole moment are nonzero and of opposite
+        sign to those of a positive moment, scaled by Q / (2S (2S - 1)).
+        """
+        # Set the global simulation parameters
+        sg.parameters.default()
+
+        # Create a spin system of 35Cl (negative moment) and 14N (positive moment) with the same EFG
+        ss = sg.SpinSystem(["35Cl", "14N"])
+        efg = np.diag([-0.1, -0.2, 0.3])
+        ss.efg = np.array([efg, efg])
+        tensors = sg.Q_intr_tensors(ss)
+
+        # The moments have opposite signs and both tensors are nonzero
+        self.assertTrue(ss.quad[0] < 0 < ss.quad[1])
+        self.assertTrue(np.all(np.abs(np.diag(tensors[0])) > 0))
+
+        # The ratio of the tensors follows the ratio of the prefactors
+        S = ss.spins
+        ratio = (ss.quad[0] / (2*S[0] * (2*S[0] - 1))) / (ss.quad[1] / (2*S[1] * (2*S[1] - 1)))
+        self.assertTrue(np.allclose(tensors[0], ratio * tensors[1]))

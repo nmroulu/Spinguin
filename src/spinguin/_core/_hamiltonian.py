@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Literal
 import numpy as np
 from scipy.sparse import csc_array
 
-from spinguin._core._interactions import resonance_frequencies
+from spinguin._core._interactions import field_vector, resonance_frequencies
 from spinguin._core._la import eliminate_small
 from spinguin._core._nmr_isotopes import gamma
 from spinguin._core._parameters import parameters
@@ -90,6 +90,7 @@ def _sop_H_Z_CS(
     side: Literal["comm", "left", "right"],
     zeeman: bool,
     cs: bool,
+    B: float | tuple | list | np.ndarray | None,
 ) -> np.ndarray | csc_array:
     """
     Constructs the Zeeman (bare nucleus-field interaction) and chemical-shift
@@ -111,6 +112,8 @@ def _sop_H_Z_CS(
         If True, include the Zeeman Hamiltonian.
     cs : bool
         If True, include the chemical-shift Hamiltonian.
+    B : float or array-like of length 3 or None
+        Static magnetic field in T. See ``field_vector``.
 
     Returns
     -------
@@ -119,27 +122,28 @@ def _sop_H_Z_CS(
         the chemical shift.
     """
 
-    # Ensure that the magnetic field has been defined.
-    require(
-        parameters, 
-        "magnetic_field", 
-        "constructing the Zeeman and/or chemical shift Hamiltonian"
-    )
+    # Resolve the magnetic field into its components along x, y and z.
+    B_vec = field_vector(B)
 
     # Initialise the requested Hamiltonian contribution.
     sop_H = _empty_hamiltonian(spin_system)
 
-    # Calculate the requested frequencies
-    omegas = resonance_frequencies(spin_system, zeeman, cs)
+    # Calculate the requested frequencies per tesla.
+    omegas = resonance_frequencies(spin_system, zeeman, cs, B=1.0)
 
-    # Accumulate the single-spin Zeeman and chemical-shift terms.
+    # Accumulate the single-spin Zeeman and chemical-shift terms, -gamma (1 + delta) B . I.
     for n in range(spin_system.nspins):
+        for component, B_component in zip("xyz", B_vec):
 
-        # Build the z-superoperator for the current spin.
-        sop_Iz = superoperator(spin_system, f"I(z, {n})", side)
+            # Components of the field that vanish do not contribute.
+            if B_component == 0:
+                continue
 
-        # Add the single-spin contribution to the Hamiltonian.
-        sop_H += omegas[n] * sop_Iz
+            # Build the superoperator of the component for the current spin.
+            sop_I = superoperator(spin_system, f"I({component}, {n})", side)
+
+            # Add the single-spin contribution to the Hamiltonian.
+            sop_H += omegas[n] * B_component * sop_I
 
     return sop_H
 
@@ -178,8 +182,12 @@ def _sop_H_J(
     for n in range(spin_system.nspins):
         for k in range(n):
 
-            # Obtain the coupling constant and the required operator products.
+            # Obtain the coupling constant and skip uncoupled pairs.
             J = spin_system.J_couplings[n][k]
+            if J == 0:
+                continue
+
+            # Build the required operator products.
             IzIz = superoperator(spin_system, f"I(z,{n})*I(z,{k})", side)
             IpIm = superoperator(spin_system, f"I(+,{n})*I(-,{k})", side)
             ImIp = superoperator(spin_system, f"I(-,{n})*I(+,{k})", side)
@@ -300,6 +308,7 @@ def hamiltonian(
         Literal["zeeman", "chemical_shift", "J_coupling"]
     ] = ["zeeman", "chemical_shift", "J_coupling"],
     side: Literal["comm", "left", "right"] = "comm",
+    B: float | tuple | list | np.ndarray | None = None,
 ) -> np.ndarray | csc_array:
     """
     Construct the Hamiltonian superoperator for a spin system.
@@ -321,6 +330,11 @@ def hamiltonian(
         - 'comm' -- commutation superoperator (default)
         - 'left' -- left multiplication superoperator
         - 'right' -- right multiplication superoperator
+
+    B : float or array-like of length 3, default=None
+        Static magnetic field in T. A scalar is the component along z and an array holds the components along x, y
+        and z. The Zeeman and chemical-shift terms are ``-gamma (1 + delta) B . I`` for each spin. If None,
+        ``parameters.magnetic_field`` is used along z.
 
     Returns
     -------
@@ -345,7 +359,7 @@ def hamiltonian(
     zeeman = "zeeman" in interactions
     cs = "chemical_shift" in interactions
     if zeeman or cs:
-        sop_H += _sop_H_Z_CS(spin_system, side, zeeman, cs)
+        sop_H += _sop_H_Z_CS(spin_system, side, zeeman, cs, B)
 
     # Add the scalar J-coupling contribution if requested.
     if "J_coupling" in interactions:

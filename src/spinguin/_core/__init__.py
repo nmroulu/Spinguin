@@ -24,6 +24,21 @@ from ._chem import (
     split_exchange_state,
     two_site_exchange_matrix,
 )
+from ._experiment import (
+    Acquire,
+    Delay,
+    Drive,
+    Initial,
+    Experiment,
+    Field,
+    Pulse,
+    Repeat,
+    Result,
+    Rotate,
+    SetField,
+    Step,
+    simulate,
+)
 from ._hamiltonian import (
     rotating_frame_irradiation_hamiltonian,
     hamiltonian,
@@ -114,6 +129,21 @@ __all__ = [
     "permute_spins",
     "split_exchange_state",
     "two_site_exchange_matrix",
+
+    # experiment
+    "Acquire",
+    "Delay",
+    "Drive",
+    "Initial",
+    "Experiment",
+    "Field",
+    "Pulse",
+    "Repeat",
+    "Result",
+    "Rotate",
+    "SetField",
+    "Step",
+    "simulate",
 
     # hamiltonian
     "rotating_frame_irradiation_hamiltonian",

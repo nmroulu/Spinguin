@@ -1,6 +1,90 @@
 # Changelog
 
 ## Unreleased
+- Fixed: the quadrupolar interaction tensors (`Q_intr_tensors`) were zero for every nucleus with a negative
+quadrupole moment (for example 7Li, 17O, 35Cl and 131Xe), so their quadrupolar relaxation and its cross terms were
+silently missing. A negative moment now reverses the sign of the coupling.
+- Fixed: `state` (and so `measure`) overwrote, instead of adding, the terms of an operator string that expand onto the
+same basis state, so `"I(x,0) + I(y,0)"` gave only the `I(y,0)` part and `"I(z,0) + I(z,0)"` equalled `"I(z,0)"`.
+- Operator strings raise a `ValueError` for two factors on the same spin (`"I(z,0)*I(x,0)"`, which used to give
+`I(x,0)`), for a spin index that is negative or out of range, and for an isotope that is unknown or absent from the
+spin system (`"I(z,-1)"` and `"I(z,1h)"` used to give a zero operator).
+- `Basis.truncate_by_coupling` takes the objects to convert first and the thresholds as keywords only,
+`truncate_by_coupling(*objs, threshold_J=0.01, threshold_DD=500)`. Before, objects passed first were taken as the
+thresholds.
+- The threshold of the zero-track elimination, `parameters.zero_zte`, is relative to the largest coefficient of the
+state besides the unit operator (it was divided by it). `expm_vec` takes `zero_value` as an absolute threshold and
+accepts a zero matrix.
+- `J_couplings` accepts each coupling in either triangle, or in both if the values agree, and stores the lower
+triangle. Conflicting values raise a `ValueError`. Before, couplings in the upper triangle were silently ignored.
+- The basis set is stored as a 64-bit copy, so that a basis or an operator definition of another integer type no longer
+gives wrong superoperators, and the array of the caller is no longer made read-only. The bytes of the basis are stored
+once (`Basis.basis_bytes`), so that the superoperator caches no longer hold a copy of the basis for every entry.
+- A spin system of a single spin can be read from files.
+- Faster: `simulate` caches the propagator of each acquisition and the superoperators of the rotations, and builds the
+observables of an acquisition once. The frame frequencies of `simulate` and `propagator_to_rotframe` are computed from
+the projections of the basis states instead of a copy of the spin system and a matrix exponential. Phenomenological
+relaxation and truncation by coherence order are vectorised. The isotope constants of a spin system are computed once,
+and uncoupled pairs are skipped in the J-coupling Hamiltonian.
+- The Redfield relaxation and `principal_axis_system` diagonalise their symmetric matrices with `eigh`.
+`angle_between_vectors` no longer returns NaN for nearly parallel vectors. `cibuildwheel` is no longer a build
+requirement.
+- The vector figure of `plot_vector` and `plot_experiment_vectors` has one row for each sphere, with the component plots
+of its vectors on the left and the sphere on the right. The axes of the spheres have the general names
+a<sub>s,k</sub> (a<sub>k</sub> for one sphere), and the legends of the spheres give the operator of each axis. The legends stand side by side at
+the top of the figure with equal space between them. The vectors are named by the titles of their component plots, in
+the colours of the vectors. The spheres have no titles, so the argument `sphere_names` of `plot_vector` and the key
+`name` of the spheres of `plot_experiment_vectors` are removed. The figure is `WIDTH` wide with little empty space between the plots and the spheres and
+at the edges, and has a slightly larger font. The texts above the component plots of an experiment are
+horizontal and centred on their bands, and a text that would touch another one is raised above it, without lines. The play button plays the series once and a separate pause button stops it
+(the series is no longer repeated). The label of the current point above the slider was invisible and is now shown.
+- The texts of `plot_experiment_vectors` follow the experiment description and the pulse sequence diagram: pulses and
+rotations are written with their phases, an acquisition with its operators and its points, and when the static field
+changes during the experiment, the field that is on during each delay, pulse and acquisition (`B<sub>x</sub> = 58.7 µT`),
+so that a dc pulse in a delay is no longer labelled as a plain delay. The slider no longer gives the progress in
+percent, the time axis has no title, and the component plots are less tall (`HEIGHT_UNIT` 120 px).
+- `plot_experiment` writes the operators of an acquisition in the notation of the description: in full if they are
+short, `I(y,k), k = 0-3` for one component on several spins, and otherwise their number with the first one or a
+pointer to `Experiment.describe()`, instead of `I(y,0) … I(y,3)`.
+- `plot_experiment_vectors` plays along the time axis of the diagram at a constant speed, so that each element takes as
+long to play as it is wide in the diagram and a short pulse next to a long delay is no longer passed in a single frame.
+The argument `real_time` is removed. The axis of `plot_experiment` no longer carries a note that it is not to scale,
+which is documented instead. Instantaneous changes of the field take no space, so that the plateau of a field matches
+the delay that it belongs to.
+- Operators are written without dots and without abbreviation (`I<sub>z</sub>(0) I<sub>x</sub>(1)`).
+- The operator strings of `operator`, `superoperator`, `state` and the like accept a minus sign between terms, as in
+`"I(y,0) - I(z,1)"`, and at the start of the string. Before, `state` gave a wrong state silently. An empty term raises a
+`ValueError`.
+- The time axis of `plot_experiment` and `plot_experiment_vectors` is no longer the same width for every element. Each
+element has a minimum width and its width grows by the same amount for each decade of its duration, counted from the
+shortest element of the experiment. The arrows of the durations span exactly their elements. `plot_spin_system` is
+narrower and shows the coordinate grid at first, and the vector figures are wider with a play and pause symbol button.
+- Added the description of experiments as ordered lists of elements: `Experiment`, `Step`, `Delay`, `Pulse`, `SetField`,
+`Field`, `Drive`, `Rotate`, `Initial`, `Acquire` and `Repeat`, simulated with `simulate`, which returns
+the signals, the time axes, the final state and the list of approximations used. An experiment starts from the thermal
+equilibrium unless `Initial` gives another state or field. `simulate(..., record_points=n)` also records the states
+during the rotations and steps for `spinguin.visualisation.vector_components`. The static field can change during
+the experiment. Drives are treated in the rotating-wave approximation in a rotating frame. Not yet included are shaped
+waveforms, drives in the laboratory frame, chemical exchange and the receiver phase.
+- `pulse_and_acquire` is now built from `Experiment` (an ideal pulse about y, acquisition in the
+rotating frame). The signal equals the previous one to 1e-12 of its amplitude for a heteronuclear system. At zero
+field it now raises a `ValueError` for both units, where the ppm option used to return the laboratory-frame signal.
+- `vector_components` takes the axes of a vector as any three operators and gives their expectation values by default
+(`quantity='expectation'`) or their amplitudes (`quantity='amplitude'`, the previous behaviour). `plot_vector` draws
+several spheres (a list of lists of vectors, one sphere for each set of three operators) and takes `labels` for the
+slider and `segments` for an axis that follows a pulse sequence diagram. `simulate(..., record_points=n)` records
+simultaneous rotations together. New `plot_experiment_vectors` draws the recorded states of an experiment in several
+spheres along the schematic time axis of `plot_experiment`, with the axes named by their operators (subscripts and
+superscripts of Plotly), an option to show the acquisition, and playing in real time for delays, pulses of finite
+length and acquisitions and at a fixed speed for ideal rotations (`playback` of `plot_vector`). `simulate` also records
+states during acquisitions. The initial state takes no space in the time axis of either diagram.
+- Added `spinguin.visualisation.plot_experiment`, the pulse sequence diagram of an `Experiment` (Matplotlib), with the initial state in a column at the left, the acquired operator and an optional spin system.
+- The functions that used the global `parameters.magnetic_field` take an optional argument `B` in T (`hamiltonian`,
+`relaxation`, `equilibrium_state`, `rotating_frame`, `resonance_frequencies`, `shielding_intr_tensors`), a scalar along
+z or a vector with three components. The Zeeman and chemical-shift terms of `hamiltonian` are `-gamma (1 + delta) B . I`
+for a field in any direction. The relaxation superoperator in a field that is not along z is built along z and rotated
+onto the field, which assumes isotropic tumbling and a basis that is invariant under rotation, such as truncation by spin
+order. In another basis (for example truncated by coherence order) it raises a `ValueError`. Without `B`, the behaviour is unchanged.
 - Added vector plots to `spinguin.visualisation`. `vector_components` gives the
 coefficients of three operators in a series of states, such as the magnetisation
 of a spin during a pulse. `plot_vector` draws one or several such vectors inside

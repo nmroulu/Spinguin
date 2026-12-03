@@ -61,3 +61,34 @@ class TestPropagation(unittest.TestCase):
             self.assertTrue(np.allclose(-rho_y, pul_180_zz @ (-2 * rho_xz)))
             self.assertTrue(np.allclose(2 * rho_xz, pul_180_zz @ (-rho_y)))
             self.assertTrue(np.allclose(rho_y, pul_180_zz @ (2 * rho_xz)))
+
+    def test_frame_diagonal(self):
+        """
+        Test the diagonal of the frame Hamiltonian and the transformation of a propagator to the rotating frame
+        against the Zeeman and chemical-shift Hamiltonian.
+        """
+        from scipy.linalg import expm
+        from spinguin._core._propagation import _frame_diagonal
+
+        # Set the global parameters and build a heteronuclear spin system.
+        sg.parameters.default()
+        sg.parameters.magnetic_field = 9.4
+        ss = build_spin_system(["1H", "1H", "13C", "15N"], 3)
+
+        # Build the reference Hamiltonian of the frame, at the centre shifts of the spins.
+        centers = np.array([2.0, 2.0, 40.0, 0.0])
+        ss.chemical_shifts = centers
+        H_frame = sg.hamiltonian(ss, ["zeeman", "chemical_shift"]).toarray()
+
+        # The frame Hamiltonian is diagonal and its diagonal is given by the projections of the basis states.
+        omega = _frame_diagonal(ss, centers)
+        self.assertTrue(np.allclose(H_frame, np.diag(np.diag(H_frame))))
+        self.assertTrue(np.allclose(omega, np.diag(H_frame).real, rtol=1e-12, atol=1e-3))
+
+        # The propagator in the rotating frame agrees with the exponential of the frame Hamiltonian.
+        ss.chemical_shifts = [1.0, 3.0, 50.0, 120.0]
+        rng = np.random.default_rng(0)
+        P = rng.standard_normal((ss.basis.dim, ss.basis.dim))
+        t = 1e-5
+        P_rot = sg.propagator_to_rotframe(ss, P, t, {"1H": 2.0, "13C": 40.0})
+        self.assertTrue(np.allclose(P_rot, expm(1j * H_frame * t) @ P))

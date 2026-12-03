@@ -20,6 +20,7 @@ from spinguin._core._hamiltonian import hamiltonian
 from spinguin._core._hide_prints import HidePrints
 from spinguin._core._interactions import (
     dd_coupling_tensors,
+    field_vector,
     Q_intr_tensors,
     resonance_frequencies,
     shielding_intr_tensors,
@@ -36,7 +37,7 @@ from spinguin._core._operators import op_Sx, op_Sy, op_Sz
 from spinguin._core._parameters import parameters
 from spinguin._core._status import status
 from spinguin._core._superoperators import sop_T_coupled, superoperator
-from spinguin._core._utils import idx_to_lq, parse_operator_string
+from spinguin._core._utils import parse_operator_string, projections
 from spinguin._core._validation import require
 
 if TYPE_CHECKING:
@@ -452,7 +453,7 @@ def _process_interaction_tensor(
 
     return V_lp
 
-def _process_interactions(spin_system: SpinSystem, dge: dict) -> dict:
+def _process_interactions(spin_system: SpinSystem, dge: dict, B: float | None=None) -> dict:
     """
     Collect and rank-sort all relevant interaction tensors.
 
@@ -466,6 +467,8 @@ def _process_interactions(spin_system: SpinSystem, dge: dict) -> dict:
     dge : dict
         Eigenvectors of the rotational diffusion generator for ranks l = 1 and
         l = 2 (keys).
+    B : float, default=None
+        Magnitude of the magnetic field in T, along z. If None, ``parameters.magnetic_field`` is used.
 
     Returns
     -------
@@ -512,7 +515,7 @@ def _process_interactions(spin_system: SpinSystem, dge: dict) -> dict:
     if np.any(spin_system.shielding):
 
         # Get the shielding interaction tensors.
-        sh_tensors = shielding_intr_tensors(spin_system)
+        sh_tensors = shielding_intr_tensors(spin_system, B)
 
         # Choose whether the antisymmetric CSA contribution is retained.
         anti = spin_system.relaxation.antisymmetric
@@ -645,44 +648,17 @@ def _sop_R_phenomenological(
     time_start = time.time()
     status("Constructing the phenomenological relaxation superoperator...")
 
-    # Determine the basis dimension.
-    dim = basis.shape[0]
+    # Sum the rates of the spins in each basis state, the longitudinal rate for a spin with projection zero and the
+    # transverse rate otherwise. Unit operators do not relax.
+    q = projections(basis)
+    nonunit = basis != 0
+    rates = (nonunit & (q == 0)) @ np.asarray(R1, dtype=float) + (nonunit & (q != 0)) @ np.asarray(R2, dtype=float)
 
-    # Allocate the diagonal relaxation superoperator.
+    # Place the rates on the diagonal of the relaxation superoperator.
     if parameters.sparse_superoperator:
-        sop_R = sp.lil_array((dim, dim))
+        sop_R = sp.diags_array(rates, format="csc")
     else:
-        sop_R = np.zeros((dim, dim))
-
-    # Assign a longitudinal or transverse relaxation rate to each basis state.
-    for idx, state in enumerate(basis):
-
-        # Initialise the total relaxation rate of the current basis state.
-        R_state = 0
-        
-        # Sum the spin-specific rate contributions for the current state.
-        for spin, operator in enumerate(state):
-
-            # Skip unit-operator entries in the basis-state description.
-            if operator != 0:
-
-                # Extract the tensor projection of the current basis element.
-                _, q = idx_to_lq(operator)
-            
-                # Add a longitudinal contribution for ``q = 0``.
-                if q == 0:
-                    R_state += R1[spin]
-
-                # Otherwise add a transverse contribution.
-                else:
-                    R_state += R2[spin]
-
-        # Insert the total rate onto the diagonal element of the state.
-        sop_R[idx, idx] = R_state
-
-    # Convert the sparse work array to CSC format if needed.
-    if parameters.sparse_superoperator:
-        sop_R = sop_R.tocsc()
+        sop_R = np.diag(rates)
 
     # Report the completion of the phenomenological construction.
     status(f"Completed in {time.time() - time_start:.4f} seconds.\n")
@@ -692,6 +668,7 @@ def _sop_R_phenomenological(
 def _sop_R_sr2k(
     spin_system: SpinSystem,
     R: sp.csc_array,
+    B: float | None=None,
 ) -> np.ndarray | sp.csc_array:
     """
     Calculate scalar relaxation of the second kind from Abragam's formula.
@@ -705,6 +682,8 @@ def _sop_R_sr2k(
         SpinSystem for which the SR2K contribution is to be calculated.
     R : ndarray or csc_array
         Relaxation superoperator without scalar relaxation of the second kind.
+    B : float, default=None
+        Magnitude of the magnetic field in T, along z. If None, ``parameters.magnetic_field`` is used.
 
     Returns
     -------
@@ -735,7 +714,7 @@ def _sop_R_sr2k(
     ]
 
     # Calculate the resonance frequencies for all spins.
-    omegas = resonance_frequencies(spin_system, zeeman=True, cs=True)
+    omegas = resonance_frequencies(spin_system, zeeman=True, cs=True, B=B)
     
     # Accumulate SR2K contributions from each quadrupolar nucleus.
     for quad in quadrupolar:
@@ -777,7 +756,7 @@ def _sop_R_sr2k(
                 omega_target = omegas[target]
 
                 # Convert the scalar coupling from hertz to rad/s.
-                J = 2 * np.pi * spin_system.J_couplings[quad][target]
+                J = 2 * np.pi * spin_system.J_couplings[max(quad, target), min(quad, target)]
 
                 # Add the longitudinal and transverse SR2K rate contributions.
                 R1[target] += (
@@ -839,7 +818,99 @@ def _ldb_thermalization(
 
     return R
 
-def relaxation(spin_system: SpinSystem) -> np.ndarray | sp.csc_array:
+def _basis_is_rotation_invariant(basis: np.ndarray) -> bool:
+    """
+    Check that a basis is invariant under rotations of all spins.
+
+    The basis is invariant if, for each combination of ranks, it contains all combinations of projections. A rotation
+    mixes the projections of each rank.
+
+    Parameters
+    ----------
+    basis : ndarray
+        Basis, with a row of tensor indices for each basis state.
+
+    Returns
+    -------
+    invariant : bool
+        True if the basis is invariant under rotations.
+    """
+
+    # Convert the tensor indices to ranks, l = ceil(-1 + sqrt(1 + idx)).
+    ranks = np.ceil(-1 + np.sqrt(1 + basis)).astype(int)
+
+    # Compare the number of states of each combination of ranks with the number of projections.
+    combinations, counts = np.unique(ranks, axis=0, return_counts=True)
+
+    return bool(np.all(counts == np.prod(2 * combinations + 1, axis=1)))
+
+
+def _rotate_to_field(
+    spin_system: SpinSystem,
+    R: np.ndarray | sp.csc_array,
+    B_vec: np.ndarray,
+) -> np.ndarray | sp.csc_array:
+    """
+    Rotate a superoperator built for a field along z onto the direction of a field vector.
+
+    The rotation is the one that takes the z axis to the direction of the field, acting on all spins. For isotropic
+    rotational tumbling, the relaxation superoperator depends on the field only through its magnitude and the
+    rotation. The basis must be invariant under the rotation, which holds for the full basis and for truncation by
+    spin order, but not for truncation by coherence order.
+
+    Parameters
+    ----------
+    spin_system : SpinSystem
+        Spin system whose basis is used.
+    R : ndarray or csc_array
+        Superoperator built for the field of magnitude ``|B_vec|`` along z.
+    B_vec : ndarray
+        Field components along x, y and z in T.
+
+    Returns
+    -------
+    R : ndarray or csc_array
+        The superoperator rotated onto the direction of the field.
+    """
+
+    # Resolve the angle between z and the field and the rotation axis in the xy plane.
+    sin_theta = np.hypot(B_vec[0], B_vec[1])
+    theta = np.arctan2(sin_theta, B_vec[2])
+    if sin_theta > 0:
+        axis = np.array([-B_vec[1], B_vec[0]]) / sin_theta
+    else:
+        axis = np.array([1.0, 0.0])
+
+    # A field along +z needs no rotation.
+    if theta == 0:
+        return R
+
+    # The rotation is exact only if the basis contains all projections of each rank, which is the case for the full
+    # basis and for truncation by spin order.
+    if not _basis_is_rotation_invariant(spin_system.basis.basis):
+        raise ValueError(
+            "The relaxation superoperator can be rotated onto a field that is not along +z only in a basis that is "
+            "invariant under rotations, such as the full basis or a basis truncated by spin order."
+        )
+
+    # Build the generator of the rotation as the commutation superoperator of the total angular momentum.
+    generator = (
+        axis[0] * superoperator(spin_system, "I(x)", "comm")
+        + axis[1] * superoperator(spin_system, "I(y)", "comm")
+    )
+
+    # Rotate the superoperator.
+    with HidePrints():
+        U = expm(-1j * theta * generator, parameters.zero_pulse)
+        U_inv = expm(1j * theta * generator, parameters.zero_pulse)
+
+    return U @ R @ U_inv
+
+
+def relaxation(
+    spin_system: SpinSystem,
+    B: float | tuple | list | np.ndarray | None=None,
+) -> np.ndarray | sp.csc_array:
     """
     Create the relaxation superoperator using the requested level
     of theory.
@@ -877,6 +948,10 @@ def relaxation(spin_system: SpinSystem) -> np.ndarray | sp.csc_array:
     spin_system : SpinSystem
         Spin system for which the relaxation superoperator is going to be
         generated.
+    B : float or array-like of length 3, default=None
+        Static magnetic field in T, a scalar along z or the components along x, y and z. If None,
+        ``parameters.magnetic_field`` is used along z. The superoperator is built for the magnitude of the field
+        along z and rotated onto its direction (``_rotate_to_field``), which assumes isotropic tumbling.
 
     Returns
     -------
@@ -890,6 +965,9 @@ def relaxation(spin_system: SpinSystem) -> np.ndarray | sp.csc_array:
         ["relaxation.theory", "basis.basis"],
         "constructing the relaxation superoperator",
     )
+
+    # Resolve the magnitude of the field, which sets the relaxation superoperator built along z.
+    B_magnitude = None if B is None else np.linalg.norm(field_vector(B))
 
     # Construct the phenomenological relaxation superoperator if requested.
     if spin_system.relaxation.theory == "phenomenological":
@@ -911,33 +989,37 @@ def relaxation(spin_system: SpinSystem) -> np.ndarray | sp.csc_array:
             "relaxation.tau_c",
             "constructing the Redfield relaxation superoperator",
         )
-        require(
-            parameters,
-            "magnetic_field",
-            "constructing the Redfield relaxation superoperator",
-        )
-        R = _sop_R_redfield(spin_system)
+        if B is None:
+            require(
+                parameters,
+                "magnetic_field",
+                "constructing the Redfield relaxation superoperator",
+            )
+        R = _sop_R_redfield(spin_system, B_magnitude)
     
     # Add scalar relaxation of the second kind if requested.
     if spin_system.relaxation.sr2k:
-        require(
-            parameters,
-            "magnetic_field",
-            "applying scalar relaxation of the second kind",
-        )
-        R += _sop_R_sr2k(spin_system, R)
+        if B is None:
+            require(
+                parameters,
+                "magnetic_field",
+                "applying scalar relaxation of the second kind",
+            )
+        R += _sop_R_sr2k(spin_system, R, B_magnitude)
+
+    # Rotate the superoperator onto the direction of the field if it is not along z.
+    if B is not None:
+        R = _rotate_to_field(spin_system, R, field_vector(B))
         
     # Apply Levitt-di Bari thermalization if requested.
     if spin_system.relaxation.thermalization:
-        require(
-            parameters,
-            ["magnetic_field", "temperature"],
-            "applying thermalization",
-        )
+        require(parameters, "temperature", "applying thermalization")
+        if B is None:
+            require(parameters, "magnetic_field", "applying thermalization")
         
         # Build the left Hamiltonian superoperator.
         with HidePrints():
-            H_left = hamiltonian(spin_system, side="left")
+            H_left = hamiltonian(spin_system, side="left", B=B)
             
         # Thermalize the relaxation superoperator.
         R = _ldb_thermalization(
@@ -998,7 +1080,7 @@ def _get_all_sop_T(spin_system: SpinSystem, interactions: dict) -> dict:
     status(f"Completed in {time.time() - time_start:.4f} seconds.\n")
     return sop_Ts
 
-def _sop_R_redfield(spin_system: SpinSystem) -> sp.csc_array:
+def _sop_R_redfield(spin_system: SpinSystem, B: float | None=None) -> sp.csc_array:
     """
     Calculate the relaxation superoperator using Redfield theory.
 
@@ -1006,6 +1088,8 @@ def _sop_R_redfield(spin_system: SpinSystem) -> sp.csc_array:
     ----------
     spin_system : SpinSystem
         SpinSystem for which the relaxation superoperator is to be calculated.
+    B : float, default=None
+        Magnitude of the magnetic field in T, along z. If None, ``parameters.magnetic_field`` is used.
 
     Returns
     -------
@@ -1027,17 +1111,17 @@ def _sop_R_redfield(spin_system: SpinSystem) -> sp.csc_array:
     G_eval = {}
     G_evec = {}
     for l in [1, 2]:
-        G_eval[l], G_evec[l] = np.linalg.eig(G[l])
+        G_eval[l], G_evec[l] = np.linalg.eigh(G[l])
 
     # Process the interaction tensors in the diffusion-generator basis.
-    interactions = _process_interactions(spin_system, G_evec)
+    interactions = _process_interactions(spin_system, G_evec, B)
 
     # Build all coupled spherical tensor superoperators.
     sop_Ts = _get_all_sop_T(spin_system, interactions)
     
     # Build the coherent Hamiltonian superoperator.
     with HidePrints():
-        H = hamiltonian(spin_system)
+        H = hamiltonian(spin_system, B=B)
 
     # Construct the top-left block of the auxiliary matrix.
     top_left = 1j * H

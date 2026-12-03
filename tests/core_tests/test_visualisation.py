@@ -11,7 +11,7 @@ import numpy as np
 
 import spinguin as sg
 from spinguin.visualisation._plot_spin_system import _bond_pairs, _tensor_surface
-from spinguin.visualisation._plot_vector import FRAME_RATE, REPEATS, SLIDER_STEPS, TRAIL_POINTS
+from spinguin.visualisation._plot_vector import FRAME_RATE, SLIDER_STEPS, TRAIL_POINTS
 from spinguin.visualisation._vector import _cone_mesh, _trail
 
 @unittest.skipUnless(importlib.util.find_spec("plotly"), "Plotly is not installed")
@@ -101,9 +101,10 @@ class TestVisualisation(unittest.TestCase):
         counts = {k: len(v) for k, v in layers.items()}
         self.assertEqual(counts, {"shielding": 1, "efg": 1, "couplings": 15, "grid": 2})
 
-        # Every layer is hidden at first and has one legend entry.
-        for traces in layers.values():
-            self.assertTrue(all(trace.visible == "legendonly" for trace in traces))
+        # Every layer is hidden at first, except the grid, and has one legend entry.
+        for layer, traces in layers.items():
+            expected = True if layer == "grid" else "legendonly"
+            self.assertTrue(all(trace.visible == expected for trace in traces))
             self.assertEqual(sum(trace.showlegend for trace in traces), 1)
 
         # The structure is visible.
@@ -194,10 +195,19 @@ class TestVectorComponents(unittest.TestCase):
         angles = np.array([0, 30, 90, 180])
         states = [sg.pulse(ss, "I(y, 0)", angle) @ rho for angle in angles]
 
-        components = sg.visualisation.vector_components(ss, states, ["I(x, 0)", "I(y, 0)", "I(z, 0)"])
+        operators = ["I(x, 0)", "I(y, 0)", "I(z, 0)"]
+        components = sg.visualisation.vector_components(ss, states, operators, quantity="amplitude")
         radians = np.deg2rad(angles)
         expected = np.column_stack([np.sin(radians), np.zeros(4), np.cos(radians)])
         self.assertTrue(np.allclose(components, expected))
+
+        # The expectation values are the amplitudes times Tr(O^dagger O) = 1/2 and agree with measure.
+        expectations = sg.visualisation.vector_components(ss, states, operators)
+        self.assertTrue(np.allclose(expectations, expected/2))
+        measured = [[sg.measure(ss, rho, operator).real for operator in operators] for rho in states]
+        self.assertTrue(np.allclose(expectations, measured))
+        with self.assertRaises(ValueError):
+            sg.visualisation.vector_components(ss, states, operators, quantity="length")
 
     def test_operator_states(self):
         """
@@ -214,7 +224,7 @@ class TestVectorComponents(unittest.TestCase):
             A_2 = (sg.state(ss, "I(z, 0)") - sg.state(ss, "I(z, 1)"))/2
             rho = 0.3*A_1 - 0.7*A_2
 
-            components = sg.visualisation.vector_components(ss, [rho], [A_1, A_2, "I(z, 0)"])
+            components = sg.visualisation.vector_components(ss, [rho], [A_1, A_2, "I(z, 0)"], quantity="amplitude")
             self.assertTrue(np.allclose(components, [[0.3, -0.7, -0.35]]))
 
     def test_trail(self):
@@ -310,17 +320,19 @@ class TestPlotVector(unittest.TestCase):
 
     def test_playing(self):
         """
-        Test that one button plays the series repeatedly and that the duration sets the speed.
+        Test that the play button plays the series once, that the pause button stops it and that the duration sets the
+        speed.
         """
         figure = sg.visualisation.plot_vector(_precession(100), duration=20)
         button = figure.layout.updatemenus[0]
-        self.assertEqual((len(figure.layout.updatemenus), len(button.buttons), button.active), (1, 1, -1))
-        self.assertEqual(list(button.buttons[0].args2[0]), [None])
+        self.assertEqual((len(figure.layout.updatemenus), len(button.buttons)), (1, 2))
+        self.assertEqual((button.buttons[0].label, button.buttons[1].label), ("▶", "⏸"))
+        self.assertEqual(list(button.buttons[1].args[0]), [None])
 
-        # All points are played, 200 ms apart, again and again.
+        # All points are played once, 200 ms apart.
         series = list(button.buttons[0].args[0])
-        self.assertEqual((len(figure.frames), len(series)), (100, REPEATS*100))
-        self.assertEqual(series[:2] + series[100:102], ["0", "1", "0", "1"])
+        self.assertEqual((len(figure.frames), len(series)), (100, 100))
+        self.assertEqual((series[:2], series[-1]), (["0", "1"], "99"))
         self.assertEqual(button.buttons[0].args[1]["frame"]["duration"], 200)
 
         # A shorter duration uses fewer frames, so that the browser can keep up.
@@ -348,10 +360,13 @@ class TestPlotVector(unittest.TestCase):
         vectors = [_precession(5), 0.5*_precession(5)[:, [1, 0, 2]]]
         figure = sg.visualisation.plot_vector(vectors, vector_names=["I", "S"])
 
-        # The titles of the two component plots name the vectors.
-        self.assertEqual([annotation.text for annotation in figure.layout.annotations], ["I", "S"])
+        # The vertical axes of the two component plots name the vectors in their colours.
+        self.assertEqual([figure.layout.yaxis.title.text, figure.layout.yaxis2.title.text], ["I", "S"])
+        self.assertNotEqual(figure.layout.yaxis.title.font.color, figure.layout.yaxis2.title.font.color)
+
+        # The legend of the sphere has only its axes, because the vectors are named by their plots.
         legend = [trace.name for trace in figure.data if trace.name and trace.showlegend is not False]
-        self.assertEqual(legend, ["r1", "r2", "r3", "I", "S"])
+        self.assertEqual(legend, ["a<sub>1</sub>: r1", "a<sub>2</sub>: r2", "a<sub>3</sub>: r3"])
 
         # Three traces of each vector on the sphere and two on each component plot move.
         self.assertEqual(len(figure.frames[0].data), 10)
@@ -392,3 +407,351 @@ class TestSaveVectorMovie(unittest.TestCase):
                 # A loop count of zero repeats the GIF endlessly.
                 self.assertEqual(movie.info["loop"], 0)
                 self.assertEqual(movie.size, (480, 256))
+
+
+@unittest.skipUnless(importlib.util.find_spec("matplotlib"), "Matplotlib is not installed")
+class TestPlotExperiment(unittest.TestCase):
+    """
+    Test the pulse sequence diagram of an experiment.
+    """
+
+    def test_rows_and_texts(self):
+        """
+        Test that the diagram has a row for each driven isotope, each used field component, the acquisition and the
+        durations, and that the flip angles and the repetition appear.
+        """
+
+        # Use a non-interactive backend and import the plotting module.
+        import matplotlib
+        matplotlib.use("Agg")
+
+        # Describe an experiment with two drives, a field change and a repetition.
+        experiment = sg.Experiment(
+            sg.Initial(field=2.0),
+            sg.Rotate("1H", 90, phase=90),
+            sg.Rotate("13C", 90),
+            sg.SetField((3e-6, 0, 0)),
+            sg.Repeat(3, [sg.Delay(1e-3), sg.Pulse("13C", 180, nu1=20e3)]),
+            sg.Acquire("I(z,0)", dwell=1e-3, npoints=10),
+        )
+        fig = sg.visualisation.plot_experiment(experiment)
+
+        # The rows are 1H, 13C, Bx, Bz, acquire and the durations, and the last axis is the column of the initial state.
+        self.assertEqual(len(fig.axes), 7)
+        labels = [ax.get_ylabel() for ax in fig.axes[:-1]]
+        self.assertEqual(labels[:5], ["$^{1}$H", "$^{13}$C", "B$_x$", "B$_z$", "acquire"])
+
+        # The flip angles, the repetition and the durations are written in the figure.
+        texts = [text.get_text() for ax in fig.axes for text in ax.texts]
+        self.assertIn("90°, φ=90°", texts)
+        self.assertIn("180°, φ=0°", texts)
+        self.assertIn("× 3", texts)
+        self.assertIn("1 ms", texts)
+        self.assertEqual(labels[5], "delays")
+        self.assertEqual(fig.axes[-1].texts[0].get_text(), "initial: thermal equilibrium at 2 T")
+
+    def test_acquisition_on_the_channel_of_its_isotope(self):
+        """
+        Test that an acquisition of a sum of single-spin operators of one isotope is drawn on the row of the isotope,
+        and any other acquisition on a row of its own.
+        """
+
+        # Use a non-interactive backend.
+        import matplotlib
+        matplotlib.use("Agg")
+
+        # Build a carbon and a proton, and rotate only the proton.
+        sg.parameters.default()
+        sg.parameters.verbose = False
+        spin_system = sg.SpinSystem(["13C", "1H"])
+        spin_system.basis.max_spin_order = 2
+        spin_system.basis.build()
+
+        # The carbon is detected by its index, which needs the spin system, and by its isotope, which does not.
+        for observable, given in [("I(-,0)", spin_system), ("I(-,13C)", None)]:
+            experiment = sg.Experiment(sg.Rotate("1H", 90), sg.Acquire(observable, 1e-3, 10))
+            fig = sg.visualisation.plot_experiment(experiment, spin_system=given)
+            self.assertEqual([ax.get_ylabel() for ax in fig.axes[:-1]], ["$^{1}$H", "$^{13}$C", "delays"])
+            self.assertTrue(any(observable in text.get_text() for text in fig.axes[1].texts))
+
+        # An operator of both spins, a product and an index without the spin system have a row of their own.
+        for observable, given in [("I(z,0)+I(z,1)", spin_system), ("I(z,0)*I(z,1)", spin_system), ("I(-,0)", None)]:
+            experiment = sg.Experiment(sg.Rotate("1H", 90), sg.Acquire(observable, 1e-3, 10))
+            fig = sg.visualisation.plot_experiment(experiment, spin_system=given)
+            self.assertEqual([ax.get_ylabel() for ax in fig.axes[:-1]], ["$^{1}$H", "acquire", "delays"])
+
+
+@unittest.skipUnless(importlib.util.find_spec("plotly"), "Plotly is not installed")
+class TestSeveralSpheres(unittest.TestCase):
+    """
+    Test the vector figure with several spheres, labels and segments.
+    """
+
+    def test_input_forms(self):
+        """
+        Test that lists of arrays are the vectors of one sphere and lists of lists are spheres.
+        """
+        from spinguin.visualisation._vector import _parse_spheres
+
+        one, two = _precession(5), 0.5*_precession(5)
+        spheres = _parse_spheres([one, two], None, None, None, None, None)[0]
+        self.assertEqual([sphere.shape for sphere in spheres], [(2, 5, 3)])
+        spheres = _parse_spheres([[one, two], one], None, None, None, None, None)[0]
+        self.assertEqual([sphere.shape for sphere in spheres], [(2, 5, 3), (1, 5, 3)])
+
+        # Names are shared or given for each sphere, and wrong lengths are rejected.
+        parsed = _parse_spheres([[one, two], one], None, None, ["x", "y", "z"], ["a", "b", "c"],
+                                [None, [0, 0, 1]])
+        self.assertEqual(parsed[3], [["x", "y", "z"]]*2)
+        self.assertEqual(parsed[4], [["a", "b"], ["c"]])
+        with self.assertRaises(ValueError):
+            _parse_spheres([[one, two], one], None, None, None, ["a", "b"], None)
+        with self.assertRaises(ValueError):
+            _parse_spheres([one, _precession(4)], None, None, None, None, None)
+        with self.assertRaises(ValueError):
+            _parse_spheres([[one], [one]], None, None, None, None, [0, 0, 1])
+
+    def test_figure_of_two_spheres(self):
+        """
+        Test that each sphere has its own scene, that the vectors move in their sphere and that the labels are used.
+        """
+        one, two = _precession(6), 0.5*_precession(6)[:, [1, 0, 2]]
+        labels = [f"point {k}" for k in range(6)]
+        figure = sg.visualisation.plot_vector([[one], [two]], values=np.arange(6)*0.1, labels=labels,
+                                              vector_names=["a", "b"],
+                                              segments=[(0, 0.2, "first"), (0.2, 0.5, "second")])
+        self.assertIn("scene2", figure.layout)
+        self.assertEqual([step.label for step in figure.layout.sliders[0].steps], labels)
+
+        # Each sphere has the radius of its own vector, and the heads are on their own scenes.
+        self.assertTrue(np.allclose(figure.layout.scene.xaxis.range, [-1.25, 1.25]))
+        self.assertTrue(np.allclose(figure.layout.scene2.xaxis.range, [-0.625, 0.625]))
+        heads = [trace for trace in figure.frames[-1].data if trace.type == "mesh3d"]
+        self.assertEqual(len(heads), 2)
+        self.assertTrue(np.allclose([heads[1].x[0], heads[1].y[0]], [0.5, 0.0]))
+        scenes = [trace.scene for trace in figure.data if trace.type == "mesh3d"]
+        self.assertEqual(scenes, ["scene", "scene2"])
+
+        # The segments are written above the first component plot, and a common scale equalises the spheres.
+        texts = [annotation.text for annotation in figure.layout.annotations]
+        self.assertTrue({"first", "second"} <= set(texts))
+        common = sg.visualisation.plot_vector([[one], [two]], common_scale=True)
+        self.assertTrue(np.allclose(common.layout.scene2.xaxis.range, [-1.25, 1.25]))
+
+    def test_experiment_vectors_follow_the_diagram(self):
+        """
+        Test that the axis of the vector figure of an experiment is the schematic axis of its diagram, with the points
+        of an instantaneous rotation spread over the width of its bar.
+        """
+        from spinguin.visualisation._plot_experiment import WIDTH_MINIMUM, WIDTH_ROTATION
+
+        # Simulate a rotation and a delay of a proton and a carbon, recording five states in each.
+        sg.parameters.default()
+        sg.parameters.verbose = False
+        sg.parameters.magnetic_field = 1e-4
+        sg.parameters.temperature = 295
+        ss = sg.SpinSystem(["1H", "13C"])
+        ss.basis.max_spin_order = 2
+        ss.basis.build()
+        experiment = sg.Experiment(sg.Rotate("1H", 90), sg.Rotate("13C", 90), sg.Delay(1e-3))
+        result = sg.simulate(ss, experiment, record_points=5)
+        spheres = [
+            {"name": "Cartesian", "vectors": ["1H", 1]},
+            {"vectors": [("Order", ["I(z,0)", "I(z,1)", "I(x,0)"])], "axes": ["Zeeman H", "Zeeman C", "x H"]},
+        ]
+        figure = sg.visualisation.plot_experiment_vectors(ss, experiment, result, spheres)
+
+        # The values of the points lie on the diagram: the initial state at the start, the group of
+        # rotations over one bar, and the delay over its width.
+        component_x = [trace.x for trace in figure.data if trace.type == "scatter" and trace.x is not None
+                       and len(trace.x) == 11][0]
+        rotation = [WIDTH_ROTATION * k / 5 for k in range(1, 6)]
+        delay = [WIDTH_ROTATION + WIDTH_MINIMUM * k / 5 for k in range(1, 6)]
+        self.assertTrue(np.allclose(component_x, [0, *rotation, *delay]))
+
+        # The segments name the elements and the slider the element that is going on.
+        texts = [annotation.text for annotation in figure.layout.annotations]
+        self.assertNotIn("initial", texts)
+        self.assertIn("90° ¹H, φ=0°<br>90° ¹³C, φ=0°", texts)
+        self.assertIn("1 ms", texts)
+        self.assertTrue(figure.layout.sliders[0].steps[3].label.startswith("Rotation ¹H by 90°"))
+
+        # The slider does not track the progress in percent, and the axis has no title, because the segments name it.
+        self.assertNotIn("%", figure.layout.sliders[0].steps[3].label)
+        self.assertIsNone(figure.layout.xaxis2.title.text)
+
+        # An experiment without recorded states is rejected.
+        with self.assertRaises(ValueError):
+            sg.visualisation.plot_experiment_vectors(ss, experiment, sg.simulate(ss, experiment), spheres)
+
+    def test_texts_name_the_field_if_it_changes(self):
+        """
+        Test that the texts of the experiment figure give the field that is on during a delay and an acquisition when the
+        field changes during the experiment, as the diagram does, and not when it is the same everywhere.
+        """
+        sg.parameters.default()
+        sg.parameters.verbose = False
+        sg.parameters.temperature = 295
+        ss = sg.SpinSystem(["1H", "13C"])
+        ss.basis.max_spin_order = 2
+        ss.basis.build()
+        experiment = sg.Experiment(
+            sg.Initial(field=1e-4), sg.SetField((5e-6, 0, 0)), sg.Delay(1e-4), sg.SetField(0),
+            sg.Acquire(["I(y,0)", "I(y,1)"], 1e-3, 8),
+        )
+        result = sg.simulate(ss, experiment, record_points=4)
+        figure = sg.visualisation.plot_experiment_vectors(ss, experiment, result, [{"vectors": ["1H"]}],
+                                                          acquisition=True)
+        texts = [annotation.text for annotation in figure.layout.annotations]
+        self.assertIn("100 µs<br>B<sub>x</sub> = 5 µT", texts)
+        self.assertIn("acquire I(y,0), I(y,1)<br>8 × 1 ms, B = 0 T", texts)
+        self.assertTrue(any(step.label.startswith("Delay of 100 µs, Bx = 5 µT") for step in
+                            figure.layout.sliders[0].steps))
+
+    def test_text_of_the_acquired_operators(self):
+        """
+        Test that the diagram writes short operators in full and long lists as a range, a count or a pointer.
+        """
+        from spinguin.visualisation._plot_experiment import _observable_text
+
+        def text(observables):
+            return _observable_text(sg.Acquire(observables, 1e-3, 4))
+
+        self.assertEqual(text("I(-,0)"), "I(-,0)")
+        self.assertEqual(text(["I(z,0)", "I(z,1)"]), "I(z,0), I(z,1)")
+        self.assertEqual(text([f"I(y,{k})" for k in range(4)]), "I(y,k), k = 0-3")
+        self.assertEqual(text([f"I(y,{k})" for k in (0, 2, 3, 5)]), "I(y,k), k = 0, 2, 3, 5")
+        self.assertEqual(text(["I(z,0)*I(x,1)", "I(x,0)*I(z,1)", "I(x,0)*I(x,1)"]), "3 operators, first I(z,0)*I(x,1)")
+        self.assertEqual(text("I(z,0)*I(x,1)+I(z,0)*I(x,2)+I(z,0)*I(x,3)"), "1 operator, see describe()")
+
+    def test_widths_grow_with_the_duration(self):
+        """
+        Test that each element of the diagram has a minimum width and that longer elements are wider by the same
+        amount for each decade of duration.
+        """
+        from spinguin.visualisation._plot_experiment import WIDTH_MINIMUM, WIDTH_PER_DECADE, _layout
+
+        # Place a pulse of 10 us, a delay of 1 ms, a delay of 1 s and a second pulse of 10 us.
+        sg.parameters.default()
+        sg.parameters.verbose = False
+        experiment = sg.Experiment(
+            sg.Pulse("1H", 90, nu1=25e3), sg.Delay(1e-3), sg.Delay(1.0),
+            sg.Pulse("1H", 90, nu1=25e3),
+        )
+        placed = []
+        _layout(experiment.items, 0.0, placed, [])
+        widths = [width for element, _, width in placed if width > 0]
+
+        # The shortest elements have the minimum width, and each decade adds the same amount.
+        self.assertTrue(np.allclose(widths, [WIDTH_MINIMUM, WIDTH_MINIMUM + 2*WIDTH_PER_DECADE,
+                                             WIDTH_MINIMUM + 5*WIDTH_PER_DECADE, WIDTH_MINIMUM]))
+
+    def test_acquisition_and_playing_clock(self):
+        """
+        Test that the acquisition is shown only on request and that playing moves along the axis of the diagram at a
+        constant speed, with the ideal rotations at a fixed speed.
+        """
+        from spinguin.visualisation._plot_vector import FRAME_RATE
+
+        # Simulate a rotation, two delays that differ by a factor of three and an acquisition, with ten points each.
+        sg.parameters.default()
+        sg.parameters.verbose = False
+        sg.parameters.magnetic_field = 1e-4
+        sg.parameters.temperature = 295
+        ss = sg.SpinSystem(["1H", "13C"])
+        ss.basis.max_spin_order = 2
+        ss.basis.build()
+        experiment = sg.Experiment(sg.Rotate("1H", 90), sg.Delay(1e-3), sg.Delay(3e-3), sg.Acquire("I(-,0)", 1e-3, 40))
+        result = sg.simulate(ss, experiment, record_points=10)
+        self.assertEqual(len(result.trajectory), 1 + 10 + 10 + 10 + 10)
+        spheres = [{"vectors": ["1H"]}]
+
+        # Without the acquisition, its points and its band are left out. The axes are named by the operators.
+        figure = sg.visualisation.plot_experiment_vectors(ss, experiment, result, spheres)
+        self.assertEqual(len(figure.frames[0].data), 5)
+        self.assertEqual(len(figure.layout.sliders[0].steps), 31)
+        self.assertEqual([a.text for a in figure.layout.scene.annotations],
+                         ["a<sub>1</sub>", "a<sub>2</sub>", "a<sub>3</sub>"])
+        with_acquisition = sg.visualisation.plot_experiment_vectors(ss, experiment, result, spheres, acquisition=True)
+        self.assertEqual(len(with_acquisition.layout.sliders[0].steps), 41)
+        self.assertTrue(any(a.text.startswith("acquire I(-,0)<br>40 × 1 ms") for a in with_acquisition.layout.annotations))
+
+        # The rotation is played for a second, and the delays share the ten seconds in the ratio of their widths in the
+        # diagram, which grow with the logarithm of their durations.
+        series = [int(name) for name in figure.layout.updatemenus[0].buttons[0].args[0]]
+        one_pass = series
+        counts = [sum(1 for i in one_pass if lower <= i <= upper) for lower, upper in [(1, 10), (11, 20), (21, 30)]]
+        self.assertAlmostEqual(counts[0] / FRAME_RATE, 1.0, delta=0.2)
+        widths = np.array([1.0, 1.0 + 0.5 * np.log10(3)])
+        self.assertAlmostEqual(counts[1] / FRAME_RATE, 10 * widths[0] / widths.sum(), delta=0.5)
+        self.assertAlmostEqual(counts[2] / FRAME_RATE, 10 * widths[1] / widths.sum(), delta=0.5)
+
+    def test_axes_have_general_names_that_the_legend_explains(self):
+        """
+        Test that the axes of a sphere have general names with the numbers of the sphere and the axis, and that the
+        legend of the sphere gives the operator of each axis, also when its name is long.
+        """
+        names = ["I<sub>z</sub>(0) I<sub>x</sub>(1) + I<sub>z</sub>(0) I<sub>x</sub>(2)", "b", "c"]
+        points = np.random.default_rng(0).normal(size=(5, 3))
+
+        # With one sphere the names have only the number of the axis.
+        figure = sg.visualisation.plot_vector(points, names=names)
+        self.assertEqual([a.text for a in figure.layout.scene.annotations],
+                         ["a<sub>1</sub>", "a<sub>2</sub>", "a<sub>3</sub>"])
+        legend = [trace.name for trace in figure.data if trace.legendrank == 2 and trace.showlegend]
+        self.assertEqual(legend, [f"a<sub>{k + 1}</sub>: {name}" for k, name in enumerate(names)])
+
+        # With several spheres, each has its own legend and the numbers of the sphere in its axis names.
+        figure = sg.visualisation.plot_vector([[points], [points]], names=[names, ["x", "y", "z"]])
+        self.assertEqual([a.text for a in figure.layout.scene2.annotations],
+                         ["a<sub>2,1</sub>", "a<sub>2,2</sub>", "a<sub>2,3</sub>"])
+        second = [trace.name for trace in figure.data if trace.legend == "legend2" and trace.legendrank == 2
+                  and trace.showlegend]
+        self.assertEqual(second, ["a<sub>2,1</sub>: x", "a<sub>2,2</sub>: y", "a<sub>2,3</sub>: z"])
+
+    def test_layout_of_spheres_and_plots(self):
+        """
+        Test that the sphere of each row is on the right of its component plots, that the legends of the spheres stand
+        side by side above the plots with equal space between them and that the texts above the plots are horizontal
+        and without lines.
+        """
+        one, two = _precession(6), 0.5*_precession(6)[:, [1, 0, 2]]
+        figure = sg.visualisation.plot_vector(
+            [[one, two], [one]], values=np.arange(6)*0.1, vector_names=["a", "b", "c"],
+            segments=[(0, 0.01, "narrow<br>text"), (0.01, 0.02, "touching<br>text"), (0.02, 0.5, "wide")],
+        )
+
+        # The scenes are on the right of the component plots, one row of scenes below the other.
+        self.assertLessEqual(figure.layout.xaxis.domain[1], figure.layout.scene.domain.x[0])
+        self.assertLess(figure.layout.scene2.domain.y[1], figure.layout.scene.domain.y[0] + 1e-9)
+        self.assertEqual(figure.layout.xaxis.domain[0], figure.layout.xaxis3.domain[0])
+
+        # The legends are at the same height above the plots, one after the other with the same space at the edges.
+        self.assertGreater(figure.layout.legend.y, 1.0)
+        self.assertEqual(figure.layout.legend.y, figure.layout.legend2.y)
+        self.assertGreater(figure.layout.legend.x, 0)
+        self.assertGreater(figure.layout.legend2.x, figure.layout.legend.x)
+
+        # The texts above the first plot are horizontal and have no lines. Texts that would touch are at different
+        # heights, and the others are at the same height.
+        texts = {a.text: a for a in figure.layout.annotations}
+        self.assertTrue(all(a.textangle in (None, 0) and not a.showarrow for a in texts.values()))
+        self.assertNotEqual(texts["narrow<br>text"].yshift, texts["touching<br>text"].yshift)
+        self.assertEqual(texts["narrow<br>text"].yshift, texts["wide"].yshift)
+
+    def test_formatting_of_labels(self):
+        """
+        Test the subscripts of operators and the superscripts of isotopes in the labels.
+        """
+        from spinguin.visualisation._vector import format_isotope, format_operator
+
+        self.assertEqual(format_isotope("13C"), "¹³C")
+        self.assertEqual(format_isotope("129Xe"), "¹²⁹Xe")
+        self.assertEqual(format_operator("I(x,1H)"), "I<sub>x</sub>(¹H)")
+        self.assertEqual(format_operator("I(-, 0)"), "I<sub>−</sub>(0)")
+        self.assertEqual(format_operator("I(z,0)*I(x,1)"), "I<sub>z</sub>(0) I<sub>x</sub>(1)")
+        self.assertEqual(format_operator("I(z,0)*I(x,1)-I(y,0)"),
+                         "I<sub>z</sub>(0) I<sub>x</sub>(1) − I<sub>y</sub>(0)")
+        self.assertEqual(format_operator("I(z,0)+I(z,1)+I(z,2)"),
+                         "I<sub>z</sub>(0) + I<sub>z</sub>(1) + I<sub>z</sub>(2)")
+        self.assertEqual(format_operator("T(1,0,2)"), "T<sub>10</sub>(2)")

@@ -311,3 +311,32 @@ class TestBasis(unittest.TestCase):
                     spin_system.basis.indexof(op_def)
             else:
                 spin_system.basis.indexof(op_def)
+
+    def test_truncate_basis_by_coupling_objects(self):
+        """
+        Test that superoperators and states passed to the coupling truncation are converted to the truncated basis.
+        """
+
+        # Build the full basis set and assign the J-couplings.
+        sg.parameters.default()
+        spin_system = build_spin_system(["1H", "1H", "1H"], 3)
+        spin_system.J_couplings = [
+            [0, 0, 0],
+            [1, 0, 0],
+            [1, 0, 0]
+        ]
+
+        # Build a superoperator and a state in the full basis.
+        sop = sg.superoperator(spin_system, "I(z,0)*I(z,1)", "comm")
+        rho = sg.state(spin_system, "I(z,1)*I(z,2) + I(x,0)")
+        basis_org = spin_system.basis.basis.copy()
+
+        # Truncate with the objects given first and a keyword threshold.
+        sop_t, rho_t = spin_system.basis.truncate_by_coupling(sop, rho, threshold_J=0.5)
+
+        # The objects must equal those built directly in the truncated basis.
+        sop_ref = sg.superoperator(spin_system, "I(z,0)*I(z,1)", "comm")
+        rho_ref = sg.state(spin_system, "I(x,0)")
+        self.assertTrue(spin_system.basis.dim < basis_org.shape[0])
+        self.assertTrue(np.allclose(sop_t.toarray(), sop_ref.toarray()))
+        self.assertTrue(np.allclose(rho_t, rho_ref))

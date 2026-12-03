@@ -9,6 +9,7 @@ calculations.
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Callable, Self
 
 import numpy as np
@@ -70,6 +71,15 @@ class SpinSystem:
 
         # Validate the newly initialised object state.
         self._check_consistency()
+
+        # Look up the isotope constants once, since the isotopes are fixed at initialisation. The arrays are
+        # read-only, because they are shared by every access.
+        self._spins = np.array([ISOTOPES[isotope][0] for isotope in self.isotopes], dtype=float)
+        self._mults = (2*self._spins + 1).round().astype(int)
+        self._gammas = np.array([2 * np.pi * ISOTOPES[isotope][1] * 1e6 for isotope in self.isotopes], dtype=float)
+        self._quad = np.array([ISOTOPES[isotope][2] * 1e-28 for isotope in self.isotopes], dtype=float)
+        for constants in (self._spins, self._mults, self._gammas, self._quad):
+            constants.flags.writeable = False
 
         # Create the basis-set handler for the spin system.
         self._basis = Basis(self)
@@ -337,7 +347,10 @@ class SpinSystem:
         """
         Scalar J-coupling matrix used in the coherent Hamiltonian.
 
-        Only the lower triangle needs to be specified.
+        Each coupling may be given in either triangle, or in both if the two
+        values agree. The matrix is stored as its lower triangle, which is the
+        part read by the Hamiltonian, and a ``ValueError`` is raised if the two
+        triangles give different nonzero values for the same pair.
 
         - If ``ArrayLike``: A 2D array specifying the scalar
           couplings between nuclei in Hz.
@@ -360,16 +373,25 @@ class SpinSystem:
         self,
         J_couplings: list | tuple | np.ndarray | str,
     ) -> None:
-        # Store the scalar-coupling matrix.
+        # Read the scalar-coupling matrix, keeping two dimensions for a single spin.
         self._J_couplings = self._read_spin_data(
             J_couplings,
             name="J-couplings",
-            file_reader=read_array,
+            file_reader=partial(read_array, ndmin=2),
             data_type=float,
         )
 
         # Validate the updated object state.
         self._check_consistency()
+
+        # Reject pairs whose coupling is given twice with different values.
+        lower = np.tril(self._J_couplings, -1)
+        upper = np.tril(self._J_couplings.T, -1)
+        if np.any((lower != 0) & (upper != 0) & ~np.isclose(lower, upper)):
+            raise ValueError("The two triangles of the J-coupling matrix give different values for the same pair.")
+
+        # Store the couplings in the lower triangle, taking each from whichever triangle holds it.
+        self._J_couplings = np.where(lower != 0, lower, upper)
 
         # Report the assigned scalar couplings.
         status(f"Assigned the following J-couplings:\n{self.J_couplings}\n")
@@ -534,7 +556,7 @@ class SpinSystem:
             One-dimensional array of spin quantum numbers.
         """
 
-        return np.array([ISOTOPES[isotope][0] for isotope in self.isotopes])
+        return self._spins
 
     @property
     def mults(self) -> np.ndarray:
@@ -547,8 +569,7 @@ class SpinSystem:
             One-dimensional array of spin multiplicities.
         """
 
-        return np.array([int(2 * ISOTOPES[isotope][0] + 1)
-                         for isotope in self.isotopes], dtype=int)
+        return self._mults
 
     @property
     def gammas(self) -> np.ndarray:
@@ -561,13 +582,12 @@ class SpinSystem:
             One-dimensional array of gyromagnetic ratios.
         """
 
-        return np.array([2 * np.pi * ISOTOPES[isotope][1] * 1e6
-                         for isotope in self.isotopes])
+        return self._gammas
 
     @property
     def quad(self) -> np.ndarray:
         """
-        Quadrupolar moments of the isotopes in $\mathrm{m^2}$.
+        Quadrupolar moments of the isotopes in m^2.
 
         Returns
         -------
@@ -575,8 +595,7 @@ class SpinSystem:
             One-dimensional array of quadrupolar moments.
         """
 
-        return np.array([ISOTOPES[isotope][2] * 1e-28
-                         for isotope in self.isotopes])
+        return self._quad
 
     ########################
     # BASIS SET PROPERTIES #

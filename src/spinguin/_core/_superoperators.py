@@ -163,8 +163,8 @@ def _sop_prod(
         )
 
     # Recover the hashed operator definition, basis, and spin array.
-    op_def = np.frombuffer(op_def_bytes, dtype=int)
-    basis = np.frombuffer(basis_bytes, dtype=int).reshape(-1, op_def.shape[0])
+    op_def = np.frombuffer(op_def_bytes, dtype=np.int64)
+    basis = np.frombuffer(basis_bytes, dtype=np.int64).reshape(-1, op_def.shape[0])
     spins = np.frombuffer(spins_bytes, dtype=float)
 
     # Determine the basis dimension.
@@ -261,6 +261,8 @@ def sop_prod(
     basis: np.ndarray,
     spins: np.ndarray,
     side: Literal["comm", "left", "right"],
+    basis_bytes: bytes | None=None,
+    spins_bytes: bytes | None=None,
 ) -> np.ndarray | sp.csc_array:
     """
     Generate a product superoperator from an operator definition array.
@@ -285,6 +287,12 @@ def sop_prod(
         - 'comm' -- commutation superoperator
         - 'left' -- left superoperator
         - 'right' -- right superoperator
+    basis_bytes : bytes, default=None
+        Bytes of ``basis`` as a 64-bit integer array, such as
+        ``Basis.basis_bytes``. Passing the same object at every call keeps a
+        single copy of the basis in the cache keys. Made from ``basis`` if None.
+    spins_bytes : bytes, default=None
+        Bytes of ``spins`` as a float array. Made from ``spins`` if None.
 
     Returns
     -------
@@ -292,10 +300,13 @@ def sop_prod(
         Superoperator defined by ``op_def``.
     """
 
-    # Convert the inputs to byte strings so they can be cached.
-    op_def_bytes = op_def.tobytes()
-    basis_bytes = basis.tobytes()
-    spins_bytes = spins.tobytes()
+    # Convert the inputs to byte strings so they can be cached. The integer arrays are cast to 64 bits, which is
+    # how the cached function reads them back.
+    op_def_bytes = np.asarray(op_def, dtype=np.int64).tobytes()
+    if basis_bytes is None:
+        basis_bytes = np.asarray(basis, dtype=np.int64).tobytes()
+    if spins_bytes is None:
+        spins_bytes = np.asarray(spins, dtype=float).tobytes()
 
     # Build the cached superoperator and return an independent copy.
     sop = _sop_prod(
@@ -343,9 +354,10 @@ def _sop_from_string(
 
             operator = "I(component1, index1) * I(component2, index2)"
 
-        - Sum of operators::
+        - Sum and difference of operators::
 
             operator = "I(component1, index1) + I(component2, index2)"
+            operator = "I(component1, index1) - I(component2, index2)"
 
         - Unit operators are ignored in the input. These are identical::
 
@@ -386,7 +398,8 @@ def _sop_from_string(
             op_def=op_def,
             basis=spin_system.basis.basis,
             spins=spin_system.spins,
-            side=side
+            side=side,
+            basis_bytes=spin_system.basis.basis_bytes,
         )
 
     return sop
@@ -430,7 +443,7 @@ def _sop_T_coupled(
 
     # Recover the spin and basis arrays from their cached byte representation.
     spins = np.frombuffer(spins_bytes, dtype=float)
-    basis = np.frombuffer(basis_bytes, dtype=int).reshape(-1, spins.shape[0])
+    basis = np.frombuffer(basis_bytes, dtype=np.int64).reshape(-1, spins.shape[0])
 
     # Determine the basis dimension and the number of spins.
     dim = basis.shape[0]
@@ -456,7 +469,7 @@ def _sop_T_coupled(
 
                 # Combine the term using the angular-momentum coupling rule.
                 sop += _la.CG_coeff(1, q1, 1, q2, l, q) * \
-                       sop_prod(op_def, basis, spins, 'comm')
+                       sop_prod(op_def, basis, spins, 'comm', basis_bytes, spins_bytes)
 
     # Handle linear single-spin interactions.
     else:
@@ -470,7 +483,7 @@ def _sop_T_coupled(
 
             # Combine the term using the angular-momentum coupling rule.
             sop += _la.CG_coeff(1, q1, 1, 0, l, q) * \
-                   sop_prod(op_def, basis, spins, 'comm')
+                   sop_prod(op_def, basis, spins, 'comm', basis_bytes, spins_bytes)
 
     return sop
 
@@ -512,8 +525,8 @@ def sop_T_coupled(
     # Ensure that the basis is available.
     require(spin_system, "basis.basis", "constructing coupled superoperators")
 
-    # Convert the basis and spin arrays to bytes for caching.
-    basis_bytes = spin_system.basis.basis.tobytes()
+    # Use the stored bytes of the basis and convert the spin array to bytes for caching.
+    basis_bytes = spin_system.basis.basis_bytes
     spins_bytes = spin_system.spins.tobytes()
 
     # Build the cached superoperator and return an independent copy.
@@ -570,9 +583,10 @@ def superoperator(
 
             operator = "I(component1, index1) * I(component2, index2)"
 
-        - Sum of operators::
+        - Sum and difference of operators::
 
             operator = "I(component1, index1) + I(component2, index2)"
+            operator = "I(component1, index1) - I(component2, index2)"
 
         - Unit operators are ignored in the input. These are identical::
 
@@ -635,6 +649,7 @@ def superoperator(
             basis=spin_system.basis.basis,
             spins=spin_system.spins,
             side=side,
+            basis_bytes=spin_system.basis.basis_bytes,
         )
 
     # Reject unsupported operator specifications.

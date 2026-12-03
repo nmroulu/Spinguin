@@ -278,7 +278,7 @@ def expm(
 
         # Apply repeated squaring to undo the scaling:
         # exp(A) = [exp(A/2^n)]^(2^n).
-        status(f"Matrix squaring...")
+        status("Matrix squaring...")
         for step in range(scaling_count):
             status(f"Step {step + 1} of {scaling_count}...")
             expm_A = custom_dot(expm_A, expm_A, zero_value)
@@ -361,12 +361,12 @@ def eliminate_small(
 
     # Apply the threshold either to sparse data values or to a dense array.
     if issparse(A):
-        nonzero_mask = np.abs(A.data) < zero_value
-        A.data[nonzero_mask] = 0
+        small_mask = np.abs(A.data) < zero_value
+        A.data[small_mask] = 0
         A.eliminate_zeros()
     else:
-        nonzero_mask = np.abs(A) < zero_value
-        A[nonzero_mask] = 0
+        small_mask = np.abs(A) < zero_value
+        A[small_mask] = 0
 
 
 def sparse_to_bytes(A: csc_array) -> bytes:
@@ -439,6 +439,7 @@ def comm(
 
     # Evaluate the commutator directly from the matrix products.
     return A @ B - B @ A
+
 
 def anti_comm(
     A: np.ndarray | csc_array,
@@ -586,9 +587,9 @@ def angle_between_vectors(v1: np.ndarray, v2: np.ndarray) -> float:
     if np.array_equal(v1, v2):
         theta = 0
     else:
-        theta = np.arccos(
-            np.dot(v1, v2) / (np.linalg.norm(v1) * np.linalg.norm(v2))
-        )
+        # Clip the cosine, which rounding can push just outside [-1, 1] for nearly parallel vectors.
+        cosine = np.dot(v1, v2) / (np.linalg.norm(v1) * np.linalg.norm(v2))
+        theta = np.arccos(np.clip(cosine, -1, 1))
 
     return theta
 
@@ -710,14 +711,15 @@ def principal_axis_system(
     # Extract the symmetric traceless contribution that defines the PAS.
     _, _, symmetric_traceless = decompose_matrix(tensor)
 
-    # Diagonalise the defining tensor and sort the eigenpairs consistently.
-    eigenvalues, eigenvectors = np.linalg.eig(symmetric_traceless)
+    # Diagonalise the symmetric defining tensor and sort the eigenpairs consistently.
+    eigenvalues, eigenvectors = np.linalg.eigh(symmetric_traceless)
     idx = np.argsort(np.abs(eigenvalues))[::-1]
     eigenvalues = eigenvalues[idx]
     eigenvectors = eigenvectors[:, idx].T
 
-    # Transform the full tensor into the principal-axis basis.
-    tensor_PAS = eigenvectors @ tensor @ np.linalg.inv(eigenvectors)
+    # Transform the full tensor into the principal-axis basis. The eigenvectors are orthonormal, so the inverse is the
+    # transpose.
+    tensor_PAS = eigenvectors @ tensor @ eigenvectors.T
     return eigenvalues, eigenvectors, tensor_PAS
 
 
@@ -790,7 +792,7 @@ def vector_to_spherical_tensor(vector: np.ndarray) -> dict:
     return spherical_tensor
 
 
-@lru_cache(maxsize=32784)
+@lru_cache(maxsize=32768)
 def CG_coeff(
     j1: float,
     m1: float,
@@ -993,7 +995,8 @@ def expm_vec(
     v : ndarray or csc_array
         Column vector of shape (N, 1).
     zero_value : float
-        Threshold used when testing convergence of the Taylor series.
+        Absolute threshold below which the elements of the Taylor terms are
+        dropped, which also ends the series.
 
     Returns
     -------
@@ -1002,17 +1005,14 @@ def expm_vec(
     """
     status("Calculating the action of matrix exponential on a vector...")
 
-    # Determine the matrix scaling factor from the column-wise 1-norm.
+    # Determine the matrix scaling factor from the column-wise 1-norm, at least one so that a zero matrix is not
+    # divided by zero.
     norm_A = norm_1(A, ord="col")
-    scaling_A = int(math.ceil(norm_A))
+    scaling_A = max(1, int(math.ceil(norm_A)))
 
     # Scale the matrix before repeated Taylor applications.
     status(f"Scaling the matrix down by {scaling_A}...")
     A = A / scaling_A
-
-    # Scale the convergence threshold relative to the largest vector element.
-    scaling_zv = np.abs(v).max()
-    zero_value = zero_value / scaling_zv
 
     # Repeatedly apply the Taylor propagator for the scaled matrix.
     status("Taylor series...")

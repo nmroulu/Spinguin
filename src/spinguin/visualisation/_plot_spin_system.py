@@ -70,6 +70,9 @@ TENSOR_RADIUS = 0.8
 # Free space around the outermost objects of the figure in Å.
 FRAME_MARGIN = 0.5
 
+# Width of the figure in pixels, so that it does not stretch over a wide page.
+WIDTH = 760
+
 # Largest number of grid intervals along the longest side of the figure.
 GRID_INTERVALS = 10
 
@@ -493,9 +496,10 @@ def _add_layer(
     figure: go.Figure,
     layer: str,
     traces: list,
+    visible: bool=False,
 ):
     """
-    Add the traces of a layer to a figure as one hidden legend entry.
+    Add the traces of a layer to a figure as one legend entry, hidden unless ``visible`` is True.
 
     Parameters
     ----------
@@ -505,10 +509,13 @@ def _add_layer(
         Key of the layer in ``LAYER_NAMES``.
     traces : list
         Plotly traces of the layer.
+    visible : bool, default=False
+        Whether the layer is shown when the figure opens.
     """
     # Group the traces, so that they are switched together.
     for index, trace in enumerate(traces):
-        trace.update(name=LAYER_NAMES[layer], legendgroup=layer, showlegend=index == 0, visible="legendonly")
+        trace.update(name=LAYER_NAMES[layer], legendgroup=layer, showlegend=index == 0,
+                     visible=True if visible else "legendonly")
         figure.add_trace(trace)
 
 
@@ -547,8 +554,9 @@ def plot_spin_system(
     Plot a spin system and its interactions as an interactive three-dimensional figure.
 
     The figure requires Plotly. It opens with the molecule: the bonds, the spins and the other atoms. It has one
-    layer for each interaction that is defined in the spin system and one for the coordinate grid, and the layers are
-    shown and hidden by clicking their names in the legend. Values are shown by hovering over an object.
+    layer for each interaction that is defined in the spin system and one for the coordinate grid, which is shown at
+    first. The layers are shown and hidden by clicking their names in the legend. Values are shown by hovering over an
+    object.
 
     - ``'shielding'``: symmetric part of each shielding tensor, by default without its isotropic part. The distance
       of the surface from the nucleus in the direction ``n`` is proportional to ``|n.A.n|``. Red marks directions
@@ -613,7 +621,7 @@ def plot_spin_system(
 
     # Put the grid around all objects, including those of the hidden layers.
     lower, upper = _trace_limits(figure)
-    _add_layer(figure, "grid", _grid_traces(lower - FRAME_MARGIN, upper + FRAME_MARGIN))
+    _add_layer(figure, "grid", _grid_traces(lower - FRAME_MARGIN, upper + FRAME_MARGIN), visible=True)
 
     # Explicit ranges are needed, because automatic ones collapse for a planar molecule when no surface is visible.
     lower, upper = _trace_limits(figure)
@@ -631,6 +639,7 @@ def plot_spin_system(
         ),
         legend=dict(itemsizing="constant"),
         margin=dict(l=0, r=0, t=30, b=0),
+        width=WIDTH,
         height=600,
     )
 

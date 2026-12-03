@@ -38,7 +38,7 @@ from spinguin._core._la import (
 )
 from spinguin._core._parameters import parameters
 from spinguin._core._status import status
-from spinguin._core._utils import coherence_order
+from spinguin._core._utils import projections
 
 if TYPE_CHECKING:
     from spinguin._core._spin_system import SpinSystem
@@ -62,6 +62,7 @@ class Basis:
     """
 
     _basis: np.ndarray | None = None
+    _basis_bytes: bytes | None = None
     _basis_dict: dict[tuple[int, ...], int] | None = None
     _max_spin_order: int | None = None
     _spin_system: SpinSystem | None = None
@@ -150,14 +151,29 @@ class Basis:
         if basis.shape[1] != self._spin_system.nspins:
             raise ValueError("Mismatch between basis set and number of spins.")
 
-        # Freeze the basis array to avoid accidental external modification
+        # Store a frozen 64-bit copy, which the cached superoperator functions read back from bytes.
+        basis = np.array(basis, dtype=np.int64)
         basis.flags.writeable = False
 
-        # Store the basis array and build a state-to-index lookup table
+        # Store the basis array, its bytes and a state-to-index lookup table. The bytes are made once, so that the
+        # caches keyed by them hold one copy and do not hash the basis again at every call.
         self._basis = basis
+        self._basis_bytes = basis.tobytes()
         self._basis_dict = {tuple(state): i for i, state in enumerate(basis)}
 
         status(f"Basis set has been set with dimension: {self.dim}.\n")
+
+    @property
+    def basis_bytes(self) -> bytes | None:
+        """
+        Return the basis array as bytes, the key of the cached superoperator functions.
+
+        Returns
+        -------
+        bytes or None
+            Bytes of the 64-bit basis array, or `None` if the basis has not yet been built.
+        """
+        return self._basis_bytes
 
     @max_spin_order.setter
     def max_spin_order(self, max_spin_order: int) -> None:
@@ -273,18 +289,10 @@ class Basis:
         status(f"Original dimension: {self.dim}")
         time_start = time.time()
 
-        # Initialise the retained basis states and the old-to-new index map
-        truncated_basis = []
-        index_map = []
-
-        # Retain only basis states with the requested coherence order
-        for idx, state in enumerate(self.basis):
-            if coherence_order(state) in coherence_orders:
-                truncated_basis.append(state)
-                index_map.append(idx)
-
-        # Pack the retained basis states into a NumPy array
-        truncated_basis = np.array(truncated_basis)
+        # Retain only basis states with the requested coherence order, the sum of the projections of the state
+        orders = projections(self.basis).sum(axis=1)
+        index_map = np.nonzero(np.isin(orders, coherence_orders))[0]
+        truncated_basis = self.basis[index_map]
 
         # Replace the basis without printing duplicate status information
         with HidePrints():
@@ -300,9 +308,9 @@ class Basis:
 
     def truncate_by_coupling(
         self,
+        *objs: np.ndarray | sp.csc_array,
         threshold_J: float=0.01,
         threshold_DD: float=500,
-        *objs: np.ndarray | sp.csc_array,
     ) -> (
         None
         | np.ndarray
@@ -322,14 +330,15 @@ class Basis:
 
         Parameters
         ----------
-        threshold_J : float
-            J-couplings less than this value (in Hz) are considered to be zero.
-        threshold_DD : float
-            Dipole-dipole couplings less than this value (in Hz) are considered
-            to be zero.
         *objs : tuple of {ndarray, csc_array}
             Superoperators or state vectors defined in the original basis. These
             will be converted into the truncated basis.
+        threshold_J : float, default=0.01
+            J-couplings less than this value (in Hz) are considered to be zero.
+            Keyword only.
+        threshold_DD : float, default=500
+            Dipole-dipole couplings less than this value (in Hz) are considered
+            to be zero. Keyword only.
 
         Returns
         -------
@@ -464,9 +473,12 @@ class Basis:
         # Track the largest absolute value reached by each basis state
         rho_max = abs(rho_zte)
 
-        # Rescale the ZTE threshold for the current state-vector amplitude
-        zero_zte = parameters.zero_zte / max(rho_max[1:, 0])
-        status(f"Normalised zero value of ZTE: {zero_zte}")
+        # Make the ZTE threshold relative to the largest coefficient of the state besides the unit operator
+        largest = max(rho_max[1:, 0])
+        if largest == 0:
+            raise ValueError("ZTE needs a state with components other than the unit operator.")
+        zero_zte = parameters.zero_zte * largest
+        status(f"Absolute zero value of ZTE: {zero_zte}")
 
         # Set the propagation step from the Liouvillian column norm
         time_step = 1 / norm_1(L, ord='col')
@@ -596,7 +608,7 @@ def _make_basis(spins: np.ndarray, max_spin_order: int) -> np.ndarray:
     nspins = spins.shape[0]
 
     # Reject invalid maximum spin-order values
-    if not isinstance(max_spin_order, int):
+    if not isinstance(max_spin_order, (int, np.integer)):
         raise TypeError("'max_spin_order' must be an integer.")
     if max_spin_order < 1:
         raise ValueError("'max_spin_order' must be at least 1.")
@@ -607,7 +619,7 @@ def _make_basis(spins: np.ndarray, max_spin_order: int) -> np.ndarray:
         )
 
     # Enumerate all subsystems with the requested spin order.
-    subsystems = combinations(range(nspins), max_spin_order)
+    subsystems = combinations(range(nspins), int(max_spin_order))
 
     # Collect unique basis states in insertion order
     basis = {}

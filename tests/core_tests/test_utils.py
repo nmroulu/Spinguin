@@ -71,3 +71,22 @@ class TestUtils(unittest.TestCase):
         # Compare the calculated spin orders with the known values.
         for state, reference_order in test_cases:
             self.assertEqual(sg.spin_order(state), reference_order)
+
+    def test_parse_operator_string_errors(self):
+        """
+        Test that invalid operator strings raise an error instead of giving a wrong or zero operator.
+        """
+
+        # Reset the global settings and create a two-spin system.
+        sg.parameters.default()
+        ss = sg.SpinSystem(["1H", "13C"])
+        ss.basis.max_spin_order = 2
+        ss.basis.build()
+
+        # Two factors on the same spin, an index out of range, a negative index and an unknown or absent isotope.
+        for operator in ["I(z,0)*I(x,0)", "I(z,2)", "I(z,-1)", "I(z,1h)", "I(z,15N)", "T(1,0,15N)"]:
+            with self.assertRaises(ValueError):
+                sg.state(ss, operator)
+
+        # The isotope forms select the spins of the isotope.
+        self.assertTrue(np.allclose(sg.state(ss, "I(z,13C)"), sg.state(ss, "I(z,1)")))

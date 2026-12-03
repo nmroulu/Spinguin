@@ -104,8 +104,9 @@ def _Q_prefactor(S: float, Q_moment: float) -> float:
         tensors in ``(rad/s) / (V/m^2)``.
     """
 
-    # Evaluate the quadrupolar prefactor for spins with ``S >= 1``.
-    if (S >= 1) and (Q_moment > 0):
+    # Evaluate the quadrupolar prefactor for spins with ``S >= 1``. The quadrupole moment is signed, and a negative
+    # moment reverses the sign of the coupling.
+    if (S >= 1) and (Q_moment != 0):
         Q_prefactor = -e * Q_moment / hbar / (2 * S * (2 * S - 1))
     else:
         Q_prefactor = 0
@@ -147,7 +148,45 @@ def Q_intr_tensors(spin_system: SpinSystem) -> np.ndarray:
 
     return Q_tensors
 
-def shielding_intr_tensors(spin_system: SpinSystem) -> np.ndarray:
+def field_vector(
+    B: float | tuple | list | np.ndarray | None=None,
+) -> np.ndarray:
+    """
+    Return a static magnetic field as a vector in the laboratory frame.
+
+    Parameters
+    ----------
+    B : float or array-like of length 3, default=None
+        Static magnetic field in T. A scalar is taken as the component along z, and an array contains the
+        components along x, y and z. If None, ``parameters.magnetic_field`` is used along z.
+
+    Returns
+    -------
+    B_vec : ndarray
+        Magnetic field components along x, y and z in T.
+
+    Raises
+    ------
+    ValueError
+        Raised if ``B`` is neither a scalar nor has three components, or if ``B`` is None and the global magnetic
+        field has not been set.
+    """
+
+    # Use the global magnetic field if no field is given.
+    if B is None:
+        require(parameters, "magnetic_field", "using the magnetic field")
+        B = parameters.magnetic_field
+
+    # Convert a scalar to a field along z and check the shape of a vector.
+    B = np.asarray(B, dtype=float)
+    if B.ndim == 0:
+        return np.array([0.0, 0.0, float(B)])
+    if B.shape != (3,):
+        raise ValueError("The magnetic field must be a scalar or have three components.")
+
+    return B
+
+def shielding_intr_tensors(spin_system: SpinSystem, B: float | None=None) -> np.ndarray:
     """
     Calculate shielding interaction tensors for a spin system.
 
@@ -159,6 +198,8 @@ def shielding_intr_tensors(spin_system: SpinSystem) -> np.ndarray:
     spin_system: SpinSystem
         Spin system for which the shielding interaction tensors are to be
         calculated.
+    B : float, default=None
+        Magnitude of the magnetic field in T, along z. If None, ``parameters.magnetic_field`` is used.
 
     Returns
     -------
@@ -166,17 +207,18 @@ def shielding_intr_tensors(spin_system: SpinSystem) -> np.ndarray:
         Array of shielding tensors in rad/s.
     """
     # Ensure that the magnetic field is set
-    require(
-        parameters,
-        "magnetic_field",
-        "calculating shielding interaction tensors"
-    )
+    if B is None:
+        require(
+            parameters,
+            "magnetic_field",
+            "calculating shielding interaction tensors"
+        )
 
     # Convert the shielding tensors from ppm to dimensionless units.
     shielding_tensors = spin_system.shielding * 1e-6
 
     # Construct the bare Larmor frequencies that scale the shielding tensors.
-    w0s = resonance_frequencies(spin_system, cs=False)
+    w0s = resonance_frequencies(spin_system, cs=False, B=B)
 
     # Scale each shielding tensor by the negative of the corresponding Larmor frequency, since shielding opposes
     # the Zeeman interaction.
@@ -188,7 +230,8 @@ def shielding_intr_tensors(spin_system: SpinSystem) -> np.ndarray:
 def resonance_frequencies(
     spin_system: SpinSystem,
     zeeman: bool=True,
-    cs: bool=True
+    cs: bool=True,
+    B: float | None=None,
 ) -> np.ndarray:
     """
     Calculate the resonance frequencies of all spins in a spin system.
@@ -197,6 +240,12 @@ def resonance_frequencies(
     ----------
     spin_system: SpinSystem
         Spin system for which the resonance frequencies are to be calculated.
+    zeeman : bool, default=True
+        If True, include the Zeeman contribution.
+    cs : bool, default=True
+        If True, include the chemical-shift contribution.
+    B : float, default=None
+        Magnitude of the magnetic field in T, along z. If None, ``parameters.magnetic_field`` is used.
 
     Returns
     -------
@@ -209,9 +258,10 @@ def resonance_frequencies(
             "Either the Zeeman or chemical-shift interaction must be included."
         )
 
-    # Require that the magnetic field is set
-    require(parameters, "magnetic_field", "calculating resonance frequencies")
-    B = parameters.magnetic_field
+    # Use the global magnetic field if no field is given.
+    if B is None:
+        require(parameters, "magnetic_field", "calculating resonance frequencies")
+        B = parameters.magnetic_field
 
     # Calculate the requested resonance frequencies
     omegas = np.zeros(spin_system.nspins)

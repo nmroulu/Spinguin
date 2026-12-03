@@ -649,3 +649,52 @@ class TestSpinSystem(unittest.TestCase):
             ]),
             sub.efg
         ))
+
+    def test_J_couplings_triangles(self):
+        """
+        Test that couplings given in the upper triangle, or symmetrically, are stored in the lower triangle, and that
+        conflicting triangles raise an error.
+        """
+
+        # Create the reference spin system and the lower-triangle couplings.
+        spin_system = sg.SpinSystem(["1H", "19F", "14N"])
+        lower = np.array([
+            [0,    0,    0],
+            [1.05, 0,    0],
+            [0.50, 9.17, 0]
+        ])
+
+        # The upper triangle, the symmetric matrix and the lower triangle give the same couplings.
+        for value in (lower.T, lower + lower.T, lower):
+            spin_system.J_couplings = value
+            self.assertTrue(np.array_equal(spin_system.J_couplings, lower))
+
+        # Different values for the same pair raise an error.
+        conflicting = lower.copy()
+        conflicting[0, 1] = 2.0
+        with self.assertRaises(ValueError):
+            spin_system.J_couplings = conflicting
+
+    def test_single_spin_files(self):
+        """
+        Test that a spin system of a single spin can be read from files.
+        """
+
+        # Write the isotope, chemical shift and J-coupling files of one spin.
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            paths = {}
+            for name, text in (("isotopes", "1H\n"), ("shifts", "4.7\n"), ("J", "0\n")):
+                paths[name] = os.path.join(directory, f"{name}.txt")
+                with open(paths[name], "w", encoding="utf-8") as file:
+                    file.write(text)
+
+            # Read the files into a spin system.
+            spin_system = sg.SpinSystem(paths["isotopes"])
+            spin_system.chemical_shifts = paths["shifts"]
+            spin_system.J_couplings = paths["J"]
+
+        # Check the shapes of the quantities.
+        self.assertEqual(spin_system.isotopes.shape, (1,))
+        self.assertEqual(spin_system.chemical_shifts.shape, (1,))
+        self.assertEqual(spin_system.J_couplings.shape, (1, 1))

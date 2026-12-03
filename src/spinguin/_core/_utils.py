@@ -47,9 +47,63 @@ def _extract_arguments(operator_term: str) -> list[str]:
     return match.group(1).split(',')
 
 
-def _split_sum_terms(operator: str) -> list[str]:
+def _is_index(argument: str) -> bool:
     """
-    Split an operator string into top-level additive terms.
+    Check whether an operator argument is a spin index rather than an isotope label.
+
+    Parameters
+    ----------
+    argument : str
+        Argument of an operator term, such as ``0`` or ``1H``.
+
+    Returns
+    -------
+    bool
+        True if the argument is an integer.
+    """
+
+    # An integer, also a negative one, is an index, and anything else is an isotope label.
+    try:
+        int(argument)
+    except ValueError:
+        return False
+
+    return True
+
+
+def _spins_of_isotope(spin_system: SpinSystem, isotope: str) -> list[int]:
+    """
+    Return the indices of the spins of an isotope.
+
+    Parameters
+    ----------
+    spin_system : SpinSystem
+        The spin system for which the operator is going to be parsed.
+    isotope : str
+        Isotope label, for example ``1H``.
+
+    Returns
+    -------
+    list of int
+        Indices of the spins of the isotope.
+
+    Raises
+    ------
+    ValueError
+        Raised if the spin system has no spins of the isotope.
+    """
+
+    # Collect the spins of the isotope and refuse an isotope that is not present, which would give a zero operator.
+    indices = [index for index in range(spin_system.nspins) if spin_system.isotopes[index] == isotope]
+    if not indices:
+        raise ValueError(f"The spin system has no spins of the isotope '{isotope}'.")
+
+    return indices
+
+
+def _split_sum_terms(operator: str) -> tuple[list[str], list[int]]:
+    """
+    Split an operator string into top-level additive terms and their signs.
 
     Parameters
     ----------
@@ -58,29 +112,53 @@ def _split_sum_terms(operator: str) -> list[str]:
 
     Returns
     -------
-    list of str
-        Additive terms of the operator string.
+    prod_ops : list of str
+        Additive terms of the operator string without their signs.
+    signs : list of int
+        Sign (+1 or -1) of each term.
+
+    Raises
+    ------
+    ValueError
+        If the operator string contains an empty term.
     """
 
-    # Track the additive terms and the current parenthesis depth.
+    # Track the additive terms, their signs and the current parenthesis depth.
     prod_ops = []
+    signs = []
     parenthesis_depth = 0
     start = 0
+    sign = 1
 
-    # Split only at plus signs that are outside parentheses.
+    # Split only at plus and minus signs that are outside parentheses.
     for i, char in enumerate(operator):
         if char == '(':
             parenthesis_depth += 1
         elif char == ')':
             parenthesis_depth -= 1
-        elif char == '+' and parenthesis_depth == 0:
-            prod_ops.append(operator[start:i])
+        elif char in "+-" and parenthesis_depth == 0:
+
+            # A sign at the very start of the string only sets the first sign.
+            if i != start or prod_ops:
+                if i == start:
+                    raise ValueError(
+                        f"Cannot parse the operator with an empty term: "
+                        f"{operator}."
+                    )
+                prod_ops.append(operator[start:i])
+                signs.append(sign)
+            sign = 1 if char == '+' else -1
             start = i + 1
 
     # Append the final term after the last split point.
+    if start == len(operator):
+        raise ValueError(
+            f"Cannot parse the operator with an empty term: {operator}."
+        )
     prod_ops.append(operator[start:])
+    signs.append(sign)
 
-    return prod_ops
+    return prod_ops, signs
 
 
 def _expand_global_operator(spin_system: SpinSystem, prod_op: str) -> list[str]:
@@ -121,12 +199,11 @@ def _expand_global_operator(spin_system: SpinSystem, prod_op: str) -> list[str]:
             return [f"I({component[0]},{index})" for index in range(nspins)]
             
         # Format: I(component, isotope) -> all spins of same isotope
-        if len(component) == 2 and not component[1].isdigit():
+        if len(component) == 2 and not _is_index(component[1]):
             isotope = component[1]
             return [
-                f"I({component[0]},{index})" 
-                for index in range(nspins) 
-                if spin_system.isotopes[index] == isotope
+                f"I({component[0]},{index})"
+                for index in _spins_of_isotope(spin_system, isotope)
             ]
         
         # Format: I(component, index) -> return unchanged
@@ -143,15 +220,13 @@ def _expand_global_operator(spin_system: SpinSystem, prod_op: str) -> list[str]:
             return [f"T({l},{q},{index})" for index in range(nspins)]
             
         # Format: T(l, q, isotope) -> all spins of same isotope
-        if len(component) == 3 and not component[2].isdigit():
+        if len(component) == 3 and not _is_index(component[2]):
             l = component[0]
             q = component[1]
             isotope = component[2]
-            
             return [
-                f"T({l},{q},{index})" 
-                for index in range(nspins) 
-                if spin_system.isotopes[index] == isotope
+                f"T({l},{q},{index})"
+                for index in _spins_of_isotope(spin_system, isotope)
             ]
                 
         # Format: T(l, q, index) -> return unchanged
@@ -202,13 +277,86 @@ def _operator_component_to_terms(
         case 'I_y':
             op_ints = [1, 3]
             op_coeffs = [-np.sqrt(2) / (2j), -np.sqrt(2) / (2j)]
-        case _:
+        case _ if operator_component.startswith('T_'):
             l_str, q_str = operator_component.split('_')[1:3]
             idx = lq_to_idx(int(l_str), int(q_str))
             op_ints = [idx]
             op_coeffs = [1]
+        case _:
+            raise ValueError(
+                f"Unknown single-spin operator: {operator_component}. The components of I are x, y, z, + and -."
+            )
 
     return op_ints, op_coeffs
+
+
+def _product_spin_index(
+    spin_system: SpinSystem,
+    argument: str,
+    assigned_spins: set[int],
+    prod_op: str,
+) -> int:
+    """
+    Read the spin index of a factor of a product operator and check it.
+
+    Parameters
+    ----------
+    spin_system : SpinSystem
+        The spin system for which the operator is going to be parsed.
+    argument : str
+        Index argument of the factor.
+    assigned_spins : set of int
+        Spins that already have a factor in the product. The index is added to it.
+    prod_op : str
+        Product operator, used in the error messages.
+
+    Returns
+    -------
+    index : int
+        Index of the spin.
+
+    Raises
+    ------
+    ValueError
+        Raised if the index is not in the spin system or if the spin already has a factor in the product.
+    """
+
+    # Refuse indices outside the spin system, also negative ones.
+    index = int(argument)
+    if not 0 <= index < spin_system.nspins:
+        raise ValueError(f"Spin index {index} in '{prod_op}' is not in the spin system of {spin_system.nspins} spins.")
+
+    # Refuse a second factor on the same spin, whose product would not be a single basis operator.
+    if index in assigned_spins:
+        raise ValueError(
+            f"Spin {index} has more than one factor in the product '{prod_op}'. Write the product of operators of one "
+            "spin as a sum of single-spin operators."
+        )
+    assigned_spins.add(index)
+
+    return index
+
+
+def projections(op_defs: np.ndarray) -> np.ndarray:
+    """
+    Return the projections ``q`` of the single-spin operators in an array of operator definitions.
+
+    Parameters
+    ----------
+    op_defs : ndarray
+        Integer operator definitions, for example a basis of shape ``(N, M)``, with ``idx = l^2 + l - q``.
+
+    Returns
+    -------
+    q : ndarray
+        Projections of the same shape.
+    """
+
+    # Recover the rank from the index and the projection from the rank, element by element.
+    op_defs = np.asarray(op_defs)
+    l = np.ceil(-1 + np.sqrt(1 + op_defs)).astype(int)
+
+    return l ** 2 + l - op_defs
 
 
 def coherence_order(op_def: np.ndarray) -> int:
@@ -318,9 +466,10 @@ def parse_operator_string(
 
             operator = "I(component1, index1) * I(component2, index2)"
 
-        - Sum of operators::
+        - Sum and difference of operators::
 
             operator = "I(component1, index1) + I(component2, index2)"
+            operator = "I(component1, index1) - I(component2, index2)"
 
         - Unit operators are ignored in the input. These are identical::
 
@@ -359,24 +508,27 @@ def parse_operator_string(
         coeffs.append(coeff)
         return op_defs, coeffs
 
-    # Split the additive (+) terms.
-    prod_ops = _split_sum_terms(operator)
+    # Split the additive (+ and -) terms.
+    prod_ops, term_signs = _split_sum_terms(operator)
 
-    # Expand shorthand single-spin notation.
-    prod_ops = [
-        expanded_op
-        for prod_op in prod_ops
+    # Expand shorthand single-spin notation, carrying the sign of each term.
+    expanded = [
+        (expanded_op, sign)
+        for prod_op, sign in zip(prod_ops, term_signs)
         for expanded_op in _expand_global_operator(spin_system, prod_op)
     ]
 
     # Process each product operator separately.
-    for prod_op in prod_ops:
+    for prod_op, sign in expanded:
 
         # Start from the all-unit product operator.
         op = np.array(["E" for _ in range(spin_system.nspins)], dtype="<U10")
 
         # Split the product into single-spin operator terms.
         op_terms = prod_op.split('*')
+
+        # Track the spins that already have an operator in the product.
+        assigned_spins = set()
 
         # Parse and place each single-spin operator term.
         for op_term in op_terms:
@@ -394,7 +546,7 @@ def parse_operator_string(
                         f"{op_term}."
                     )
                 component = component_and_index[0]
-                index = int(component_and_index[1])
+                index = _product_spin_index(spin_system, component_and_index[1], assigned_spins, prod_op)
                 op[index] = f"I_{component}"
 
             # Parse spherical tensor operators.
@@ -407,7 +559,7 @@ def parse_operator_string(
                     )
                 l = component_and_index[0]
                 q = component_and_index[1]
-                index = int(component_and_index[2])
+                index = _product_spin_index(spin_system, component_and_index[2], assigned_spins, prod_op)
                 op[index] = f"T_{l}_{q}"
 
             # Reject unsupported operator terms explicitly.
@@ -441,8 +593,9 @@ def parse_operator_string(
         # Convert the operator definitions to NumPy arrays.
         op_defs_curr = [np.array(op_def) for op_def in op_defs_curr]
 
-        # Multiply the single-spin coefficients into total coefficients.
-        coeffs_curr = [np.prod(coeff) for coeff in coeffs_curr]
+        # Multiply the single-spin coefficients and the term sign into total
+        # coefficients.
+        coeffs_curr = [sign * np.prod(coeff) for coeff in coeffs_curr]
 
         # Append the current contributions to the total expansion.
         op_defs.extend(op_defs_curr)

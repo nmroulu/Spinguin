@@ -27,8 +27,9 @@ def inversion_recovery(
     monitored continuously by measuring the longitudinal magnetisation at each
     simulated time step.
 
-    If a traditional inversion-recovery experiment is desired, use
-    ``inversion_recovery_fid()``.
+    A conventional inversion-recovery experiment, with a separate read pulse
+    and FID for each recovery delay, can be built with ``Experiment`` and
+    ``simulate``.
 
     This experiment requires the following spin system properties to be defined:
 

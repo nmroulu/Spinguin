@@ -9,6 +9,7 @@ from typing import Literal
 
 import numpy as np
 import spinguin._core as sg
+from spinguin._core._validation import require
 
 
 def pulse_and_acquire(
@@ -27,6 +28,9 @@ def pulse_and_acquire(
     simulation, which has no appreciable polarisation at zero field, and records the signal in the rotating frame of
     the observed isotope, which is not defined there. A zero-field experiment needs a different preparation, such as a
     sudden drop from a polarising field.
+
+    The sequence is the ``Experiment`` of thermal equilibrium, an ideal pulse about y and acquisition in the rotating
+    frame of the isotope, and its approximations are those listed in ``Result.approximations``.
 
     This experiment requires the following spin system properties to be defined:
 
@@ -70,17 +74,9 @@ def pulse_and_acquire(
     ValueError
         Propagated if the underlying Hamiltonian, relaxation, or equilibrium
         state calculations are missing required settings, or if the requested
-        isotope is not present in the spin system. Also raised if ``unit`` is ``'Hz'`` and the magnetic field is
-        zero.
+        isotope is not present in the spin system. Also raised if the magnetic field is zero, where the rotating frame
+        is undefined.
     """
-
-    # Construct the Liouvillian governing the spin dynamics.
-    H = sg.hamiltonian(spin_system)
-    R = sg.relaxation(spin_system)
-    L = sg.liouvillian(H, R)
-
-    # Construct the thermal-equilibrium state.
-    rho = sg.equilibrium_state(spin_system)
 
     # Identify the spins belonging to the observed isotope channel.
     indices = np.where(spin_system.isotopes == isotope)[0]
@@ -89,28 +85,17 @@ def pulse_and_acquire(
             f"Isotope {isotope} is not present in the spin system."
         )
 
-    # Apply the hard excitation pulse to the selected isotope channel.
-    pulse_operator_string = "+".join(f"I(y,{i})" for i in indices)
-    pulse_operator = sg.pulse(spin_system, pulse_operator_string, angle)
-    rho = pulse_operator @ rho
+    # Require the relaxation theory, which the simulation of the experiment would otherwise skip.
+    require(spin_system, "relaxation.theory", "using pulse and acquire")
 
-    # Construct the propagator for one dwell-time step.
-    P = sg.propagator(L=L, t=dwell_time)
-    P = sg.propagator_to_rotframe(
-        spin_system=spin_system,
-        P=P,
-        t=dwell_time,
-        center_frequencies={isotope: center_frequency},
+    # Describe the experiment: a pulse about y on the isotope and detection of its transverse
+    # signal in the rotating frame of the isotope.
+    measurement_operator = "+".join(f"I(-,{i})" for i in indices)
+    experiment = sg.Experiment(
+        sg.Rotate(isotope, angle, phase=90),
+        sg.Acquire(measurement_operator, dwell_time, npoints),
+        frame={isotope: center_frequency},
         unit=unit,
     )
 
-    # Allocate the free induction decay array.
-    fid = np.zeros(npoints, dtype=complex)
-
-    # Propagate the state and record the detected transverse signal.
-    measurement_operator = "+".join(f"I(-,{i})" for i in indices)
-    for step in range(npoints):
-        fid[step] = sg.measure(spin_system, rho, measurement_operator)
-        rho = P @ rho
-
-    return fid
+    return sg.simulate(spin_system, experiment).signal

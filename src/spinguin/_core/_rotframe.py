@@ -90,9 +90,10 @@ def rotating_frame(
     spin_system: SpinSystem,
     L: np.ndarray | sp.csc_array,
     isotopes: str | list[str],
-    center_frequencies: float | list[float]=[],
-    orders: int | list[int]=[],
+    center_frequencies: float | list[float] | None=None,
+    orders: int | list[int] | None=None,
     unit: Literal["ppm", "Hz"]="ppm",
+    B: float | None=None,
 ) -> np.ndarray | sp.csc_array:
     """
     Transform a Liouvillian into one or more rotating frames.
@@ -105,18 +106,22 @@ def rotating_frame(
         Liouvillian superoperator in the laboratory frame.
     isotopes : str or list of str
         Isotope or list of isotopes whose rotating frames are applied.
-    center_frequencies : float or list of float, default=[]
+    center_frequencies : float or list of float, default=None
         Centre frequency or list of centre frequencies for each isotope, in
-        the unit given by ``unit``. If empty, zero is used for all isotopes.
-    orders : int or list of int, default=[]
+        the unit given by ``unit``. If None or empty, zero is used for all
+        isotopes.
+    orders : int or list of int, default=None
         Order or list of integers that define the order of the rotating frame
-        for each isotope. If empty, the default value defined in
+        for each isotope. If None or empty, the default value defined in
         ``parameters.rotating_frame_order`` is used for all isotopes.
     unit : {'ppm', 'Hz'}, default='ppm'
         Unit of the centre frequencies. A centre frequency in Hz is the offset
         from the reference frequency at zero chemical shift, positive in the
         direction of increasing chemical shift (see
         ``offset_to_chemical_shift``).
+    B : float, default=None
+        Magnitude of the static magnetic field along z in T, which sets the reference frequencies of the frames. If
+        None, ``parameters.magnetic_field`` is used.
 
     Returns
     -------
@@ -137,6 +142,10 @@ def rotating_frame(
     require(spin_system, "basis.basis", "transforming to the rotating frame")
 
     # Normalize inputs to lists for uniform processing.
+    if center_frequencies is None:
+        center_frequencies = []
+    if orders is None:
+        orders = []
     if isinstance(isotopes, str):
         isotopes = [isotopes]
     if isinstance(center_frequencies, (int, float)):
@@ -177,7 +186,7 @@ def rotating_frame(
     # Convert centre frequencies given in Hz to the chemical-shift scale.
     if unit == "Hz":
         center_frequencies = [
-            offset_to_chemical_shift(center_frequency, isotope)
+            offset_to_chemical_shift(center_frequency, isotope, B=B)
             for isotope, center_frequency in zip(isotopes, center_frequencies)
         ]
     elif unit != "ppm":
@@ -189,6 +198,7 @@ def rotating_frame(
             isotope=isotope,
             delta=center_frequency,
             unit="rad/s",
+            B=B,
         )
         for isotope, center_frequency in zip(isotopes, center_frequencies)
     ]

@@ -46,7 +46,7 @@ def _get_openmp_flags() -> tuple[list[str], list[str]]:
     # Stop with a clear error on unsupported platforms.
     else:
         raise RuntimeError(
-            "This build script currently supports only Windows and Linux."
+            "This build script currently supports only Windows, Linux and macOS."
         )
 
     return extra_compile_args, extra_link_args

@@ -273,14 +273,14 @@ def _dissociate_index_map(
     """
 
     # Reconstruct the spin maps and basis arrays from cached byte strings.
-    spin_map_A = np.frombuffer(spin_map_A_bytes, dtype=int)
-    spin_map_B = np.frombuffer(spin_map_B_bytes, dtype=int)
+    spin_map_A = np.frombuffer(spin_map_A_bytes, dtype=np.int64)
+    spin_map_B = np.frombuffer(spin_map_B_bytes, dtype=np.int64)
     nspins_A = spin_map_A.shape[0]
     nspins_B = spin_map_B.shape[0]
     nspins_C = nspins_A + nspins_B
-    basis_A = np.frombuffer(basis_A_bytes, dtype=int).reshape(-1, nspins_A)
-    basis_B = np.frombuffer(basis_B_bytes, dtype=int).reshape(-1, nspins_B)
-    basis_C = np.frombuffer(basis_C_bytes, dtype=int).reshape(-1, nspins_C)
+    basis_A = np.frombuffer(basis_A_bytes, dtype=np.int64).reshape(-1, nspins_A)
+    basis_B = np.frombuffer(basis_B_bytes, dtype=np.int64).reshape(-1, nspins_B)
+    basis_C = np.frombuffer(basis_C_bytes, dtype=np.int64).reshape(-1, nspins_C)
 
     # Initialise the lists that store the subsystem-to-composite mappings.
     index_map_A = []
@@ -384,14 +384,14 @@ def _associate_index_map(
     """
 
     # Reconstruct the spin maps and basis arrays from cached byte strings.
-    spin_map_A = np.frombuffer(spin_map_A_bytes, dtype=int)
-    spin_map_B = np.frombuffer(spin_map_B_bytes, dtype=int)
+    spin_map_A = np.frombuffer(spin_map_A_bytes, dtype=np.int64)
+    spin_map_B = np.frombuffer(spin_map_B_bytes, dtype=np.int64)
     nspins_A = spin_map_A.shape[0]
     nspins_B = spin_map_B.shape[0]
     nspins_C = nspins_A + nspins_B
-    basis_A = np.frombuffer(basis_A_bytes, dtype=int).reshape(-1, nspins_A)
-    basis_B = np.frombuffer(basis_B_bytes, dtype=int).reshape(-1, nspins_B)
-    basis_C = np.frombuffer(basis_C_bytes, dtype=int).reshape(-1, nspins_C)
+    basis_A = np.frombuffer(basis_A_bytes, dtype=np.int64).reshape(-1, nspins_A)
+    basis_B = np.frombuffer(basis_B_bytes, dtype=np.int64).reshape(-1, nspins_B)
+    basis_C = np.frombuffer(basis_C_bytes, dtype=np.int64).reshape(-1, nspins_C)
 
     # Initialise the lists that store the subsystem-to-composite mappings.
     index_map_A = []
@@ -446,9 +446,9 @@ def _permutation_matrix(
     """
 
     # Reconstruct the spin map and basis array from cached byte strings.
-    spin_map = np.frombuffer(spin_map_bytes, dtype=int)
+    spin_map = np.frombuffer(spin_map_bytes, dtype=np.int64)
     nspins = spin_map.shape[0]
-    basis = np.frombuffer(basis_bytes, dtype=int).reshape(-1, nspins)
+    basis = np.frombuffer(basis_bytes, dtype=np.int64).reshape(-1, nspins)
 
     # Obtain the dimension of the basis.
     dim = basis.shape[0]
@@ -504,11 +504,11 @@ def _elementary_reaction_index_map(
     """
     # Convert the reactant and product bases from bytes to NumPy arrays.
     reactant_bases = [
-        np.frombuffer(basis_bytes, dtype=int).reshape(-1, nspins)
+        np.frombuffer(basis_bytes, dtype=np.int64).reshape(-1, nspins)
         for basis_bytes, nspins in reactant_bases_bytes
     ]
     product_bases = [
-        np.frombuffer(basis_bytes, dtype=int).reshape(-1, nspins)
+        np.frombuffer(basis_bytes, dtype=np.int64).reshape(-1, nspins)
         for basis_bytes, nspins in product_bases_bytes
     ]
 
@@ -601,11 +601,11 @@ def permutation_matrix(
         The permutation matrix.
     """
 
-    # Convert the supplied spin map to a NumPy array.
-    spin_map = arraylike_to_array(spin_map)
+    # Convert the supplied spin map to a 64-bit integer array, which is how the cached function reads it back.
+    spin_map = arraylike_to_array(spin_map).astype(np.int64)
 
     # Convert the basis and the spin map to cached byte representations.
-    basis_bytes = spin_system.basis.basis.tobytes()
+    basis_bytes = spin_system.basis.basis_bytes
     spin_map_bytes = spin_map.tobytes()
 
     # Return a copy so that callers cannot modify the cached matrix.
@@ -666,14 +666,14 @@ def dissociate(
         spin_map_B,
     )
 
-    # Convert the supplied spin maps to NumPy arrays.
-    spin_map_A = arraylike_to_array(spin_map_A)
-    spin_map_B = arraylike_to_array(spin_map_B)
+    # Convert the supplied spin maps to 64-bit integer arrays, which is how the cached function reads them back.
+    spin_map_A = arraylike_to_array(spin_map_A).astype(np.int64)
+    spin_map_B = arraylike_to_array(spin_map_B).astype(np.int64)
 
     # Convert basis sets and spin maps to bytes for hashing
-    basis_A_bytes = spin_system_A.basis.basis.tobytes()
-    basis_B_bytes = spin_system_B.basis.basis.tobytes()
-    basis_C_bytes = spin_system_C.basis.basis.tobytes()
+    basis_A_bytes = spin_system_A.basis.basis_bytes
+    basis_B_bytes = spin_system_B.basis.basis_bytes
+    basis_C_bytes = spin_system_C.basis.basis_bytes
     spin_map_A_bytes = spin_map_A.tobytes()
     spin_map_B_bytes = spin_map_B.tobytes()
 
@@ -760,14 +760,14 @@ def associate(
         spin_map_B,
     )
 
-    # Convert the supplied spin maps to NumPy arrays.
-    spin_map_A = arraylike_to_array(spin_map_A)
-    spin_map_B = arraylike_to_array(spin_map_B)
+    # Convert the supplied spin maps to 64-bit integer arrays, which is how the cached function reads them back.
+    spin_map_A = arraylike_to_array(spin_map_A).astype(np.int64)
+    spin_map_B = arraylike_to_array(spin_map_B).astype(np.int64)
 
     # Convert the arrays to bytes for hashing
-    basis_A_bytes = spin_system_A.basis.basis.tobytes()
-    basis_B_bytes = spin_system_B.basis.basis.tobytes()
-    basis_C_bytes = spin_system_C.basis.basis.tobytes()
+    basis_A_bytes = spin_system_A.basis.basis_bytes
+    basis_B_bytes = spin_system_B.basis.basis_bytes
+    basis_C_bytes = spin_system_C.basis.basis_bytes
     spin_map_A_bytes = spin_map_A.tobytes()
     spin_map_B_bytes = spin_map_B.tobytes()
 
@@ -902,11 +902,11 @@ def elementary_reaction(
 
     # Convert the reactant and product bases to bytes for hashing
     reactant_bases_bytes = tuple(
-        (ss.basis.basis.tobytes(), ss.nspins)
+        (ss.basis.basis_bytes, ss.nspins)
         for ss in reactant_systems
     )
     product_bases_bytes = tuple(
-        (ss.basis.basis.tobytes(), ss.nspins)
+        (ss.basis.basis_bytes, ss.nspins)
         for ss in product_systems
     )
 

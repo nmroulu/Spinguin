@@ -316,6 +316,22 @@ class TestStates(unittest.TestCase):
         self._test_state(ss, test_opers, False, True)
         self._test_state(ss, test_opers, False, False)
 
+    def test_state_difference(self):
+        """
+        Test that a minus sign between operators subtracts the states, also at the start of the string.
+        """
+        spin_system = build_spin_system(["1H", "13C"], max_spin_order=2)
+        first = sg.state(spin_system, "I(y,0)")
+        second = sg.state(spin_system, "I(z,1)")
+        dense = lambda x: x.toarray() if hasattr(x, "toarray") else x
+        expected = dense(first) - dense(second)
+        self.assertTrue(np.allclose(dense(sg.state(spin_system, "I(y,0)-I(z,1)")), expected))
+        self.assertTrue(np.allclose(dense(sg.state(spin_system, "-I(z,1) + I(y,0)")), expected))
+
+        # A term without an operator is rejected.
+        with self.assertRaises(ValueError):
+            sg.state(spin_system, "I(y,0)+")
+
     def test_unit_state(self):
         """
         Test unit-state construction with and without trace normalisation.
@@ -481,6 +497,35 @@ class TestStates(unittest.TestCase):
         # Test the equilibrium state under two conditions.
         self._test_equilibrium_state(ss, magnetic_field=9.4, temperature=293)
         self._test_equilibrium_state(ss, magnetic_field=100, temperature=1)
+
+    def test_state_overlapping_terms(self):
+        """
+        Test that the terms of an operator string that expand onto the same basis states are added.
+        """
+
+        # Reset the global settings and build a two-spin system.
+        sg.parameters.default()
+        ss = build_spin_system(["1H", "1H"], 2)
+
+        # Convert sparse states to dense arrays for comparison.
+        def dense(rho):
+            return rho.toarray() if hasattr(rho, "toarray") else rho
+
+        # A repeated term doubles the state.
+        self.assertTrue(np.allclose(dense(sg.state(ss, "I(z,0) + I(z,0)")), 2 * dense(sg.state(ss, "I(z,0)"))))
+
+        # I_x and I_y both expand onto T(1,1) and T(1,-1), so their sum must keep both.
+        reference = dense(sg.state(ss, "I(x,0)")) + dense(sg.state(ss, "I(y,0)"))
+        self.assertTrue(np.allclose(dense(sg.state(ss, "I(x,0) + I(y,0)")), reference))
+
+        # The isotope form and the index form of the same spin add.
+        reference = dense(sg.state(ss, "I(z)")) + dense(sg.state(ss, "I(z,0)"))
+        self.assertTrue(np.allclose(dense(sg.state(ss, "I(z) + I(z,0)")), reference))
+
+        # A measured sum is the sum of the measurements.
+        rho = sg.state(ss, "I(x,0)") + 0.3 * sg.state(ss, "I(y,1)")
+        expected = sg.measure(ss, rho, "I(x,0)") + sg.measure(ss, rho, "I(y,1)")
+        self.assertTrue(np.isclose(sg.measure(ss, rho, "I(x,0) + I(y,1)"), expected))
 
 def _thermal_magnetization(gamma: float, S: float, B: float, T: float) -> float:
     """

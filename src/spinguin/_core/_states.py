@@ -130,9 +130,10 @@ def state(
 
             operator = "I(component1, index1) * I(component2, index2)"
 
-        - Sum of operators::
+        - Sum and difference of operators::
 
             operator = "I(component1, index1) + I(component2, index2)"
+            operator = "I(component1, index1) - I(component2, index2)"
 
         - Unit operators are ignored in the input. These are identical::
 
@@ -191,9 +192,10 @@ def state(
         # Compute the norm contribution from inactive unit operators.
         unit_norm = np.sqrt(np.prod(spin_system.mults[idx_inactive]))
 
-        # Combine the norm factors and store the coefficient.
+        # Combine the norm factors and add the coefficient, since several terms can contribute to the same basis
+        # state (for example "I(x,0) + I(y,0)").
         norm = op_norm * unit_norm
-        rho[idx, 0] = coeff * norm
+        rho[idx, 0] += coeff * norm
 
     # Return the state in the configured output format.
     if parameters.sparse_state:
@@ -342,6 +344,7 @@ def beta_state(
 
 def equilibrium_state(
     spin_system: SpinSystem,
+    B: float | tuple | list | np.ndarray | None=None,
 ) -> np.ndarray | sp.csc_array:
     """
     Construct the thermal-equilibrium state of the spin system.
@@ -350,6 +353,9 @@ def equilibrium_state(
     ----------
     spin_system : SpinSystem
         Spin system for which the equilibrium state is going to be created.
+    B : float or array-like of length 3, default=None
+        Static magnetic field in T, a scalar along z or the components along x, y and z. If None,
+        ``parameters.magnetic_field`` is used along z.
 
     Returns
     -------
@@ -361,15 +367,13 @@ def equilibrium_state(
     require(spin_system, "basis.basis", "constructing the equilibrium state")
 
     # Ensure that the thermodynamic parameters have been configured.
-    require(
-        parameters,
-        ["magnetic_field", "temperature"],
-        "constructing the equilibrium state",
-    )
+    require(parameters, "temperature", "constructing the equilibrium state")
+    if B is None:
+        require(parameters, "magnetic_field", "constructing the equilibrium state")
 
     # Build the Boltzmann propagator and apply it to the unit state.
     with HidePrints():
-        H_left = hamiltonian(spin_system, side="left")
+        H_left = hamiltonian(spin_system, side="left", B=B)
 
         # Evaluate the matrix exponential of the Boltzmann operator.
         T = parameters.temperature
@@ -597,9 +601,10 @@ def measure(
 
             operator = "I(component1, index1) * I(component2, index2)"
 
-        - Sum of operators::
+        - Sum and difference of operators::
 
             operator = "I(component1, index1) + I(component2, index2)"
+            operator = "I(component1, index1) - I(component2, index2)"
 
         - Unit operators are ignored in the input. These are identical::
 

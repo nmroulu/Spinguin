@@ -467,3 +467,76 @@ class TestRelaxation(unittest.TestCase):
         # Confirm that all orientations give the same rate. The tolerance
         # allows for the grid sampling of the van der Waals solid.
         self.assertTrue(np.allclose(rates, rates[0], rtol=1e-3))
+
+    def test_relaxation_field_direction(self):
+        """
+        Test that the relaxation superoperator in a tilted field is the one along z rotated onto the field.
+        """
+
+        # Set the global simulation parameters.
+        sg.parameters.default()
+        sg.parameters.temperature = 273
+
+        # Build the Redfield test system with thermalisation.
+        ss = self._redfield_spin_system()
+        ss.relaxation.theory = "redfield"
+        ss.relaxation.tau_c = 50e-12
+        ss.relaxation.thermalization = True
+
+        # Define a field in the xz plane. The rotation about y takes z onto the field.
+        B_mag = 1.0
+        theta = 40
+        B_tilted = B_mag * np.array([np.sin(np.radians(theta)), 0, np.cos(np.radians(theta))])
+        rotation = sg.pulse(ss, "I(y)", theta)
+        rotation_inv = sg.pulse(ss, "I(y)", -theta)
+
+        # The Hamiltonian in the tilted field is the rotated Hamiltonian along z.
+        H_z = sg.hamiltonian(ss, B=B_mag)
+        H_tilted = sg.hamiltonian(ss, B=B_tilted)
+        H_rotated = (rotation @ H_z @ rotation_inv).toarray()
+        self.assertTrue(np.allclose(H_tilted.toarray(), H_rotated, atol=1e-12 * np.max(np.abs(H_rotated))))
+
+        # The relaxation superoperator follows the same rotation.
+        R_z = sg.relaxation(ss, B=B_mag)
+        R_tilted = sg.relaxation(ss, B=B_tilted)
+        R_rotated = (rotation @ R_z @ rotation_inv).toarray()
+        self.assertTrue(np.allclose(R_tilted.toarray(), R_rotated, atol=1e-12 * np.max(np.abs(R_rotated))))
+
+        # The equilibrium state is rotated in the same way and is stationary under the tilted relaxation.
+        rho_z = sg.equilibrium_state(ss, B=B_mag)
+        rho_tilted = sg.equilibrium_state(ss, B=B_tilted)
+        rho_rotated = np.ravel(rotation @ rho_z)
+        self.assertTrue(np.allclose(np.ravel(rho_tilted), rho_rotated, atol=1e-12 * np.max(np.abs(rho_rotated))))
+        self.assertTrue(np.allclose(R_tilted @ rho_tilted, 0, atol=1e-12 * np.max(np.abs(R_tilted))))
+
+    def test_relaxation_field_along_x(self):
+        """
+        Test that the decay of the magnetisation along the field does not depend on the direction of the field.
+        """
+
+        # Set the global simulation parameters.
+        sg.parameters.default()
+        sg.parameters.temperature = 273
+
+        # Build the Redfield test system without thermalisation.
+        ss = self._redfield_spin_system()
+        ss.relaxation.theory = "redfield"
+        ss.relaxation.tau_c = 50e-12
+        ss.relaxation.thermalization = False
+
+        # Decay of the magnetisation of spin 0 along the field, for fields along z and x.
+        decays = []
+        for B, axis in [([0, 0, 1.0], "z"), ([1.0, 0, 0], "x")]:
+            H = sg.hamiltonian(ss, B=B)
+            R = sg.relaxation(ss, B=B)
+            P = sg.propagator(sg.liouvillian(H, R), 0.05)
+            rho = sg.state(ss, f"I({axis},0)")
+            values = []
+            for _ in range(3):
+                rho = P @ rho
+                values.append(sg.measure(ss, rho, f"I({axis},0)"))
+            decays.append(values)
+
+        # The decays must be equal and relaxation must be present.
+        self.assertTrue(np.allclose(decays[0], decays[1]))
+        self.assertTrue(decays[0][2] != decays[0][0])

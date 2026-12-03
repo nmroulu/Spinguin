@@ -405,9 +405,10 @@ def _op_from_string(
 
             operator = "I(component1, index1) * I(component2, index2)"
 
-        - Sum of operators::
+        - Sum and difference of operators::
 
             operator = "I(component1, index1) + I(component2, index2)"
+            operator = "I(component1, index1) - I(component2, index2)"
 
         - Unit operators are ignored in the input. These are identical::
 
@@ -489,9 +490,10 @@ def operator(
 
             operator = "I(component1, index1) * I(component2, index2)"
 
-        - Sum of operators::
+        - Sum and difference of operators::
 
             operator = "I(component1, index1) + I(component2, index2)"
+            operator = "I(component1, index1) - I(component2, index2)"
 
         - Unit operators are ignored in the input. These are identical::
 

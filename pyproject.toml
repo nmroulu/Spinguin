@@ -16,7 +16,7 @@ license-files = ["LICENSE"]
 visualisation = ["plotly >= 5.22", "matplotlib >= 3.8"]
 
 [build-system]
-requires = ["setuptools>=74.1", "wheel", "cython >= 3.0.11", "numpy >= 2.0.0", "cibuildwheel"]
+requires = ["setuptools>=74.1", "wheel", "cython >= 3.0.11", "numpy >= 2.0.0"]
 build-backend = "setuptools.build_meta"
 
 [tool.cibuildwheel]

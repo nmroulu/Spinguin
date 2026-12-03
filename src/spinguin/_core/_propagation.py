@@ -10,19 +10,18 @@ from __future__ import annotations
 
 import time
 import warnings
-from copy import deepcopy
 from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 import scipy.sparse as sp
 
-from spinguin._core._hamiltonian import hamiltonian
 from spinguin._core._hide_prints import HidePrints
 from spinguin._core._la import expm
 from spinguin._core._parameters import parameters
 from spinguin._core._specutils import offset_to_chemical_shift
 from spinguin._core._status import status
 from spinguin._core._superoperators import superoperator
+from spinguin._core._utils import projections
 from spinguin._core._validation import require
 
 if TYPE_CHECKING:
@@ -175,6 +174,45 @@ def pulse(
     return P
 
 
+def _frame_diagonal(
+    spin_system: SpinSystem,
+    centers: np.ndarray,
+    B: float | None=None,
+) -> np.ndarray:
+    """
+    Return the diagonal of the commutation superoperator of the frame Hamiltonian, the frequencies in rad/s by which
+    the basis states turn in a frame where each spin rotates at the frequency of its reference shift.
+
+    The frame Hamiltonian is ``sum_n omega_n I_z(n)`` with ``omega_n = -gamma_n B (1 + delta_n 1e-6)``. Its
+    commutation superoperator is diagonal in the spherical-tensor basis, where the element of a basis state is the
+    sum of ``q_n omega_n`` over its spins.
+
+    Parameters
+    ----------
+    spin_system : SpinSystem
+        Spin system whose basis is used.
+    centers : ndarray
+        Reference chemical shift of each spin in ppm.
+    B : float, default=None
+        Magnetic field along z in T. If None, ``parameters.magnetic_field`` is used.
+
+    Returns
+    -------
+    omega : ndarray
+        Frequencies of the basis states in rad/s.
+    """
+
+    # Use the global magnetic field if no field is given.
+    if B is None:
+        require(parameters, "magnetic_field", "building the rotating frame")
+        B = parameters.magnetic_field
+
+    # Combine the frame frequencies of the spins with the projections of the basis states.
+    omegas = -spin_system.gammas * B * (1 + np.asarray(centers)*1e-6)
+
+    return projections(spin_system.basis.basis) @ omegas
+
+
 def propagator_to_rotframe(
     spin_system: SpinSystem,
     P: np.ndarray | sp.csc_array,
@@ -197,7 +235,8 @@ def propagator_to_rotframe(
         Time step of the propagator in seconds.
     center_frequencies : dict, default=None
         Dictionary of centre frequencies for each isotope, in the unit given
-        by ``unit``.
+        by ``unit``. Isotopes not in the dictionary are put in a frame that
+        rotates at their frequency at zero chemical shift.
     unit : {'ppm', 'Hz'}, default='ppm'
         Unit of the centre frequencies. A centre frequency in Hz is the offset
         from the reference frequency at zero chemical shift, positive in the
@@ -240,18 +279,9 @@ def propagator_to_rotframe(
         if isotope in center_frequencies:
             center[spin] = center_frequencies[isotope]
 
-    # Copy the spin system and insert the rotating-frame reference shifts.
-    with HidePrints():
-        spin_system_copy = deepcopy(spin_system)
-        spin_system_copy.chemical_shifts = center
-
-    # Construct the Hamiltonian that defines the interaction frame.
-    with HidePrints():
-        H_frame = hamiltonian(spin_system_copy, ["zeeman", "chemical_shift"])
-
-    # Evaluate the frame-transformation propagator.
-    with HidePrints():
-        expm_H0t = expm(1j * H_frame * t, parameters.zero_propagator)
+    # The frame Hamiltonian is diagonal in the basis, so its propagator is the diagonal of phase factors.
+    omega = _frame_diagonal(spin_system, center)
+    expm_H0t = sp.diags_array(np.exp(1j * omega * t), format="csc")
 
     # Left-transform the laboratory-frame propagator into the rotating frame.
     P_rot = expm_H0t @ P

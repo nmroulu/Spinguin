@@ -584,3 +584,25 @@ class TestLinearAlgebra(unittest.TestCase):
         self.assertTrue(np.allclose(eAv_ds, eAv_ref))
         self.assertTrue(np.allclose(eAv_sd, eAv_ref))
         self.assertTrue(np.allclose(eAv_ss.toarray(), eAv_ref))
+
+    def test_angle_between_nearly_parallel_vectors(self):
+        """
+        Test that the angle between nearly parallel vectors is finite.
+        """
+
+        # Rounding can push the cosine of nearly parallel vectors just above one.
+        v1 = np.array([0.1, 0.2, 0.3])
+        v2 = 3 * v1
+        theta = _la.angle_between_vectors(v1, v2)
+        self.assertTrue(np.isfinite(theta))
+        self.assertTrue(np.isclose(theta, 0, atol=1e-7))
+
+    def test_expm_vec_zero_matrix(self):
+        """
+        Test that the exponential of a zero matrix leaves the vector unchanged.
+        """
+
+        # Apply the exponential of a zero matrix to a vector.
+        A = np.zeros((4, 4), dtype=complex)
+        v = np.arange(1, 5, dtype=complex).reshape(-1, 1)
+        self.assertTrue(np.allclose(_la.expm_vec(A, v, 1e-18), v))

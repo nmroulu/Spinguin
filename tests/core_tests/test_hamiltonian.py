@@ -247,3 +247,93 @@ class TestHamiltonian(unittest.TestCase):
                         / (1 + offset**2 * T2**2 + w1**2 * T1 * T2)
                     )
                     self.assertAlmostEqual(Mz.real, Mz_ref, places=6)
+
+    def test_field_vector_dynamics(self):
+        """
+        Test the Hamiltonian in a field along an arbitrary direction against a Hilbert-space calculation.
+        """
+
+        # Set the global parameters and clear any default field.
+        sg.parameters.default()
+
+        # Build a heteronuclear two-spin system with chemical shifts and a J coupling.
+        ss = build_spin_system(["1H", "13C"], 2)
+        ss.chemical_shifts = [3, 20]
+        ss.J_couplings = [[0, 0], [140, 0]]
+
+        # Define the field in T. The Larmor frequencies are comparable to the coupling.
+        B = np.array([2e-6, -3e-6, 5e-6])
+        t = 4e-3
+
+        # Evolve the state in Liouville space.
+        H = sg.hamiltonian(ss, B=B)
+        P = sg.propagator(-1j * H, t)
+        rho_0 = sg.state(ss, "I(z,0)")
+        rho = P @ rho_0
+
+        # Build the spin operators of the two-spin system.
+        pauli = [
+            np.array([[0, 1], [1, 0]]) / 2,
+            np.array([[0, -1j], [1j, 0]]) / 2,
+            np.array([[1, 0], [0, -1]]) / 2,
+        ]
+        I = [
+            [np.kron(op, np.eye(2)) for op in pauli],
+            [np.kron(np.eye(2), op) for op in pauli],
+        ]
+
+        # Build the Hamiltonian in Hilbert space, -gamma (1 + delta) B . I + 2 pi J I1 . I2.
+        gammas = ss.gammas
+        deltas = ss.chemical_shifts
+        H_hilbert = sum(
+            -gammas[k] * (1 + deltas[k] * 1e-6) * B[a] * I[k][a]
+            for k in range(2)
+            for a in range(3)
+        )
+        H_hilbert = H_hilbert + 2 * np.pi * 140 * sum(I[0][a] @ I[1][a] for a in range(3))
+
+        # Evolve the density operator in Hilbert space.
+        eigvals, eigvecs = np.linalg.eigh(H_hilbert)
+        U = eigvecs @ np.diag(np.exp(-1j * eigvals * t)) @ eigvecs.conj().T
+        rho_hilbert = U @ I[0][2] @ U.conj().T
+
+        # The measurement is normalised by the initial value of the observable of the initial state.
+        scale = sg.measure(ss, rho_0, "I(z,0)") / np.trace(I[0][2] @ I[0][2]).real
+
+        # Compare the expectation values of all components of both spins.
+        for k, axes in enumerate("xyz"):
+            for spin in range(2):
+                value = sg.measure(ss, rho, f"I({axes},{spin})") / scale
+                reference = np.trace(I[spin][k] @ rho_hilbert)
+                self.assertAlmostEqual(value.real, reference.real, places=8)
+
+    def test_field_vector_scalar_and_default(self):
+        """
+        Test that a scalar field is a field along z and that the default is the global field.
+        """
+
+        # Set the global field and build the spin system.
+        sg.parameters.default()
+        sg.parameters.magnetic_field = 0.5
+        ss = build_spin_system(["1H", "13C"], 2)
+        ss.chemical_shifts = [3, 20]
+        ss.J_couplings = [[0, 0], [140, 0]]
+
+        # The default, a scalar and a vector along z must give the same Hamiltonian.
+        H_default = sg.hamiltonian(ss).toarray()
+        H_scalar = sg.hamiltonian(ss, B=0.5).toarray()
+        H_vector = sg.hamiltonian(ss, B=[0, 0, 0.5]).toarray()
+        self.assertTrue(np.allclose(H_default, H_scalar))
+        self.assertTrue(np.allclose(H_default, H_vector))
+
+        # An explicit field must not change the global field.
+        self.assertEqual(sg.parameters.magnetic_field, 0.5)
+
+        # At zero field only the J coupling remains.
+        H_zero = sg.hamiltonian(ss, B=0).toarray()
+        H_J = sg.hamiltonian(ss, ["J_coupling"]).toarray()
+        self.assertTrue(np.allclose(H_zero, H_J))
+
+        # A field with a wrong number of components is not allowed.
+        with self.assertRaises(ValueError):
+            sg.hamiltonian(ss, B=[1, 2])

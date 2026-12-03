@@ -289,3 +289,28 @@ class TestSuperoperators(unittest.TestCase):
             self.assertTrue(
                 np.allclose(sop_trunc.toarray(), sop_trunc_ref.toarray())
             )
+
+    def test_superoperator_integer_types(self):
+        """
+        Test that the integer type of an operator definition does not change the superoperator, and that the
+        superoperator cache stores one copy of the basis.
+        """
+
+        # Reset the global settings and build a three-spin system.
+        sg.parameters.default()
+        ss = build_spin_system(["1H", "1H", "13C"], 3)
+
+        # Compare operator definitions of 64-bit and 32-bit integers and a list.
+        reference = sg.superoperator(ss, np.array([2, 0, 1], dtype=np.int64), "comm").toarray()
+        for op_def in (np.array([2, 0, 1], dtype=np.int32), [2, 0, 1]):
+            self.assertTrue(np.allclose(sg.superoperator(ss, op_def, "comm").toarray(), reference))
+
+        # A basis set from a 32-bit array is stored as a 64-bit copy.
+        basis_32 = ss.basis.basis.astype(np.int32)
+        ss.basis.basis = basis_32
+        self.assertEqual(ss.basis.basis.dtype, np.int64)
+        self.assertTrue(basis_32.flags.writeable)
+        self.assertTrue(np.allclose(sg.superoperator(ss, [2, 0, 1], "comm").toarray(), reference))
+
+        # The stored bytes of the basis are the same object at every access.
+        self.assertIs(ss.basis.basis_bytes, ss.basis.basis_bytes)
