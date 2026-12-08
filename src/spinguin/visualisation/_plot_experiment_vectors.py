@@ -14,7 +14,17 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from spinguin._core._experiment import Acquire, Experiment, Initial, Result, Rotate, Step, _rotation_groups
+from spinguin._core._experiment import (
+    Acquire,
+    Experiment,
+    Initial,
+    Ramp,
+    Result,
+    Rotate,
+    Step,
+    _field_history,
+    _rotation_groups,
+)
 from spinguin.visualisation._plot_experiment import _format_value, _layout, _observable_text
 from spinguin.visualisation._plot_vector import plot_vector
 from spinguin.visualisation._vector import format_isotope, format_operator, vector_components
@@ -55,21 +65,36 @@ def _format_field(
                      "(" + ", ".join(_format_value(value, "T") for value in field) + ")")
 
 
-def _held_fields(experiment: Experiment) -> list:
+def _format_ramp(
+    start: np.ndarray,
+    end: np.ndarray,
+    markup: bool,
+) -> str:
     """
-    Find the static field that is on during each element, or None if the experiment has not set it.
+    Write the change of the static field in a ramp, such as ``B_z = 1 mT → 10 nT``.
+
+    Parameters
+    ----------
+    start : ndarray
+        Field at the start in T.
+    end : ndarray
+        Field at the end in T.
+    markup : bool
+        If True, the component is a subscript of Plotly, otherwise it is written after the B.
+
+    Returns
+    -------
+    text : str
+        Text of the change.
     """
 
-    held = None
-    fields = []
-    for element in experiment.elements:
-        if isinstance(element, Initial) and element.field is not None:
-            held = element.field
-        elif isinstance(element, Step) and element.field is not None:
-            held = element.field.B
-        fields.append(held)
+    nonzero = [c for c in range(3) if start[c] != 0 or end[c] != 0]
+    if len(nonzero) == 1:
+        c = nonzero[0]
+        name = f"B<sub>{'xyz'[c]}</sub>" if markup else f"B{'xyz'[c]}"
+        return f"{name} = {_format_value(start[c], 'T')} → {_format_value(end[c], 'T')}"
 
-    return fields
+    return f"{_format_field(start, markup)} → {_format_field(end, markup).split(' = ', 1)[1]}"
 
 
 def _element_texts(experiment: Experiment) -> dict:
@@ -95,7 +120,8 @@ def _element_texts(experiment: Experiment) -> dict:
 
     elements = experiment.elements
     groups = _rotation_groups(elements)
-    fields = _held_fields(experiment) if experiment.static_field is None else [None]*len(elements)
+    history = _field_history(elements)
+    fields = [end for _, end in history] if experiment.static_field is None else [None]*len(elements)
     texts = {}
     for index, element in enumerate(elements):
         if isinstance(element, Initial):
@@ -107,6 +133,13 @@ def _element_texts(experiment: Experiment) -> dict:
                 f"{format_isotope(m.isotope)} by {m.angle:g}° (φ={m.phase:g}°)" for m in members
             )
             texts[index] = (short, long)
+        elif isinstance(element, Ramp):
+            duration = _format_value(element.duration, "s")
+            texts[index] = (f"ramp {duration}<br>{_format_ramp(*history[index], True)}",
+                            f"Ramp of {duration}, {_format_ramp(*history[index], False)}")
+        elif isinstance(element, Step) and element.field is not None and element.field.changes:
+            duration = _format_value(element.duration, "s")
+            texts[index] = (f"B(t)<br>{duration}", f"Changing field for {duration}")
         elif isinstance(element, Step) and element.duration > 0:
             if element.drives:
                 short = "<br>".join(

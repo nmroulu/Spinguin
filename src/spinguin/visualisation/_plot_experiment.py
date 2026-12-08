@@ -6,7 +6,8 @@ paper. It has one row for each driven isotope, one for each component of the sta
 acquisition that does not belong to a single isotope and one for the durations. The initial state is written in a narrow
 column at the left. The horizontal axis is schematic and not to scale, because pulses and delays differ by many
 orders of magnitude. Every element has a minimum width, and longer elements are wider by a fixed amount for each decade
-of their duration.
+of their duration. The heights of the field rows are schematic too: the values that occur are evenly spaced by size, so
+that for example 10 nT, 1 mT and 2 T can all be told apart.
 """
 
 from __future__ import annotations
@@ -20,10 +21,13 @@ from spinguin._core._experiment import (
     Acquire,
     Experiment,
     Initial,
+    Ramp,
     Repeat,
     Rotate,
     Step,
+    _field_history,
 )
+from spinguin._core._interactions import field_vector
 
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
@@ -31,14 +35,19 @@ if TYPE_CHECKING:
     from spinguin._core._spin_system import SpinSystem
 
 # Widths of the elements on the schematic time axis. The element of the shortest duration of the experiment has the
-# minimum width, and each decade of duration adds the same width. An acquisition needs room for its signal.
+# minimum width, and each decade of duration adds the same width. An acquisition needs room for its signal, and a step
+# in which the field changes for the course of the field and its text.
 WIDTH_MINIMUM = 1.0
 WIDTH_PER_DECADE = 0.5
 WIDTH_ACQUISITION_MINIMUM = 2.0
+WIDTH_CHANGE_MINIMUM = 2.5
 WIDTH_ROTATION = 0.25
 
 # Heights of the rows in the figure.
 ROW_HEIGHT = 0.9
+
+# Number of points with which the course of a changing field is drawn.
+FIELD_POINTS = 201
 
 # Longest text of the operators of an acquisition that is written out in full.
 OBSERVABLE_LENGTH = 24
@@ -258,6 +267,8 @@ def _place(items: list, x: float, placed: list, brackets: list, shortest: float)
                 width = WIDTH_MINIMUM + WIDTH_PER_DECADE * np.log10(duration / shortest)
                 if isinstance(item, Acquire):
                     width = max(width, WIDTH_ACQUISITION_MINIMUM)
+                elif isinstance(item, Step) and item.field is not None and item.field.changes:
+                    width = max(width, WIDTH_CHANGE_MINIMUM)
 
             # The initial state and the instantaneous changes of the field take no space.
             else:
@@ -276,6 +287,143 @@ def _place(items: list, x: float, placed: list, brackets: list, shortest: float)
     return x
 
 
+def _field_samples(placed: list) -> dict:
+    """
+    Sample the course of the field in the elements in which it changes.
+
+    Parameters
+    ----------
+    placed : list
+        ``(element, start, width)`` of each element of the diagram, in chronological order.
+
+    Returns
+    -------
+    samples : dict
+        For the index of each element with a changing field, the field in T at equally spaced times, one in each row.
+    """
+
+    history = _field_history([element for element, _, _ in placed])
+    samples = {}
+    for index, (element, _, _) in enumerate(placed):
+        if isinstance(element, Step) and element.field is not None and element.field.changes:
+            held = history[index - 1][1] if index > 0 else None
+            if held is None and element.field.needs_held:
+                held = field_vector(None)
+            times = np.linspace(0, element.duration, FIELD_POINTS)
+            samples[index] = np.array([element.field.at(time, held) for time in times])
+
+    return samples
+
+
+def _field_heights(values: list) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Give the heights of a field row for the values of one component that occur in it.
+
+    Zero is in the middle of the row. The positive values are evenly spaced by size above it and the negative values
+    below it, so that values of very different size can be told apart.
+
+    Parameters
+    ----------
+    values : list of float
+        Values of the component at the plateaus and at the ends and extremes of the changes.
+
+    Returns
+    -------
+    levels : ndarray
+        Distinct values in increasing order, with zero.
+    heights : ndarray
+        Height of each of them between 0 and 1.
+    """
+
+    # Values that differ by rounding errors only share a height.
+    distinct = []
+    for value in sorted(values):
+        if value != 0 and not (distinct and np.isclose(value, distinct[-1], rtol=1e-9, atol=0)):
+            distinct.append(float(value))
+    negative = [value for value in distinct if value < 0]
+    positive = [value for value in distinct if value > 0]
+    below = np.linspace(0.5, 0, len(negative) + 1)[:0:-1]
+    heights = np.concatenate([below, np.linspace(0.5, 1, len(positive) + 1)])
+
+    return np.array(negative + [0.0] + positive), heights
+
+
+def _draw_field(ax, placed: list, samples: dict, c: int, x_end: float, colour: str) -> None:
+    """
+    Draw the course of one component of the static field, with the values of its changes.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+        Axes of the field row.
+    placed : list
+        ``(element, start, width)`` of each element of the diagram, in chronological order.
+    samples : dict
+        Course of the field in the elements in which it changes, see ``_field_samples``.
+    c : int
+        Component, 0, 1 or 2 for x, y or z.
+    x_end : float
+        End of the diagram.
+    colour : str
+        Colour of the line.
+    """
+
+    # The levels are the values of the plateaus, and the ends and extremes of the changes.
+    history = _field_history([element for element, _, _ in placed])
+    values = [field[c] for pair in history for field in pair if field is not None]
+    values += [value for course in samples.values() for value in (course[:, c].min(), course[:, c].max())]
+    levels, heights = _field_heights(values)
+
+    # Follow the field through the elements. Each entry of the changes is the position and the text of a new value.
+    xs, ys, changes = [], [], []
+    value = None
+    for index, (element, x, width) in enumerate(placed):
+        sets_field = (isinstance(element, Initial) and element.field is not None) or (
+            isinstance(element, Step) and element.field is not None
+        )
+        if not sets_field:
+            continue
+        course = samples[index][:, c] if index in samples else np.array([history[index][0][c]])
+        height = np.interp(course, levels, heights)
+
+        # A ramp is drawn with its own shape between the heights of its ends.
+        if isinstance(element, Ramp):
+            end_heights = np.interp([course[0], element.field.end[c]], levels, heights)
+            progress = [element.field.progress(u * element.duration) for u in np.linspace(0, 1, FIELD_POINTS)]
+            height = end_heights[0] + (end_heights[1] - end_heights[0]) * np.array(progress)
+
+        # Join the new part to the previous value, if there is one.
+        if ys:
+            xs.append(x)
+            ys.append(ys[-1])
+        xs += list(x + width * np.linspace(0, 1, len(height))) if index in samples else [x]
+        ys += list(height)
+
+        # Write a new value, and for a change its ends, or its name if it has no simple ends.
+        if index in samples and not np.allclose(course, course[0], rtol=1e-9, atol=0):
+            text = "B(t)"
+            if isinstance(element, Ramp):
+                text = f"{_format_value(course[0], 'T')} → {_format_value(element.field.end[c], 'T')}"
+            changes.append((x, width, text))
+        elif value is not None and not np.isclose(course[0], value, rtol=1e-9, atol=0):
+            changes.append((x, None, _format_value(course[0], "T")))
+        elif value is None:
+            if not isinstance(element, Initial):
+                changes.append((x, None, _format_value(course[0], "T")))
+        value = course[-1]
+
+    # The field holds until the end of the diagram.
+    ax.plot(xs + [x_end], ys + [ys[-1]], color=colour)
+    ax.axhline(0.5, color="0.7", linewidth=0.5)
+
+    # A new plateau has its value above the middle of its first part, a change above its own middle.
+    for k, (x, width, text) in enumerate(changes):
+        if width is None:
+            end = changes[k + 1][0] if k + 1 < len(changes) else x_end
+            width = min(end - x, 2 * WIDTH_MINIMUM)
+        ax.text(x + width / 2, 1.1, text, ha="center", va="bottom", fontsize=8)
+
+
 def plot_experiment(
     experiment: Experiment,
     spin_system: SpinSystem | None=None,
@@ -284,13 +432,15 @@ def plot_experiment(
     Draw the pulse sequence diagram of an experiment with Matplotlib.
 
     Drives are drawn as rectangles on the row of their isotope, with the flip angle and phase, ideal rotations as thin
-    bars, the static field as a staircase for each component that is used, and the durations on the bottom row. The
+    bars, the course of the static field for each component that is used, and the durations on the bottom row. The
     initial state is written in a column at the left of the rows. An acquisition is drawn as a decaying signal with
     the operators that are acquired (see ``_observable_text``), on the row of the isotope if the operator is a sum of
     single-spin operators of that isotope, and otherwise on a row of its own. A repetition is a bracket above the
     diagram and is drawn once. The time axis is not to scale: each element has a minimum width, and the width grows by
     the same amount for each decade of duration, counted from the shortest element of the experiment. The instantaneous
-    changes of the field and the initial state take no space.
+    changes of the field and the initial state take no space. A ramp is drawn with its shape and its first and last
+    value, and a field that is a function of time with its course. The heights of the field rows are schematic: the
+    values that occur are evenly spaced by size on each side of zero.
 
     Parameters
     ----------
@@ -320,10 +470,13 @@ def plot_experiment(
     isotopes = []
     field_values = []
     separate_acquisition = False
-    for element, _, _ in placed:
+    samples = _field_samples(placed)
+    for index, (element, _, _) in enumerate(placed):
         if isinstance(element, Step):
             isotopes += [d.isotope for d in element.drives if d.isotope not in isotopes]
-            if element.field is not None:
+            if index in samples:
+                field_values += list(samples[index])
+            elif element.field is not None:
                 field_values.append(element.field.B)
         elif isinstance(element, Rotate) and element.isotope not in isotopes:
             isotopes.append(element.isotope)
@@ -401,29 +554,11 @@ def plot_experiment(
                               arrowprops={"arrowstyle": "<->", "linewidth": 0.8, "shrinkA": 0, "shrinkB": 0})
             axes[-1].text(x + width / 2, 0.6, _format_value(duration, "s"), ha="center", va="bottom", fontsize=8)
 
-    # Draw the static field as a staircase for each component that is used, with each new value written above the
-    # middle of its plateau (of its first part if the plateau is long). The initial field is in the column.
+    # Draw the course of each component of the static field that is used. The initial field is in the column.
     for c in components:
         ax = axes[rows.index(f"B{'xyz'[c]}")]
         colour = colours[(len(isotopes) + components.index(c)) % len(colours)]
-        scale = max(abs(value[c]) for value in field_values)
-        changes = []
-        for element, x, width in placed:
-            if isinstance(element, Step) and element.field is not None:
-                changes.append((x, element.field.B[c]))
-            elif isinstance(element, Initial) and element.field is not None:
-                changes.append((x, element.field[c]))
-        xs, ys = [], []
-        for k, (x, value) in enumerate(changes):
-            level = changes[max(k - 1, 0)][1]
-            xs += [x, x]
-            ys += [level / scale * 0.5 + 0.5, value / scale * 0.5 + 0.5]
-            if value != level:
-                end = changes[k + 1][0] if k + 1 < len(changes) else x_end
-                ax.text(x + min(end - x, 2 * WIDTH_MINIMUM) / 2, 1.1, _format_value(value, "T"), ha="center",
-                        va="bottom", fontsize=8)
-        ax.step(xs + [x_end], ys + [ys[-1]], where="post", color=colour)
-        ax.axhline(0.5, color="0.7", linewidth=0.5)
+        _draw_field(ax, placed, samples, c, x_end, colour)
         ax.set_ylabel(f"B$_{'xyz'[c]}$", rotation=0, ha="right", va="center")
 
     # Label the rows of the isotopes, the acquisition and the durations.

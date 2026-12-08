@@ -1,6 +1,30 @@
 # Changelog
 
 ## Unreleased
+- Added `project_superoperator`, which expresses a superoperator in a chosen set of operators, either for their
+expectation values or for their amplitudes, and returns the rate at which each operator leaks out of the set.
+- Added static fields that change during a step of an `Experiment`: `Field` accepts a function of time, and `Ramp` is
+the shorthand for a linear, cosine, exponential or user-defined change from one value to another. The step is simulated
+in slices of constant field, whose number is chosen to a `tolerance` of `simulate` or given with `slices`. The
+relaxation superoperator is that of the field at the time, with a warning if the field changes strongly within the
+correlation time. `Result` has the new attributes `trajectory_fields` and `slices`. `plot_experiment` draws the course of
+the field, now with schematic field heights, and `plot_experiment_vectors` shows a ramp as one element. A changing field
+cannot yet be combined with a rotating frame, a drive or an acquisition.
+- Changed the appearance of `spinguin.visualisation.save_vector_movie` to that of `plot_vector`: component plots on the
+left and sphere on the right, axes named a1, a2 and a3 with their operators in the legend, vector names as the titles
+of the component plots, and the same colours, font and proportions. The subscripts and superscripts of Plotly in the
+names are drawn instead of shown as tags. The movie is now 11 inches wide, with a height that depends on the number of
+vectors (before 12 by 6.4 inches). The signature is unchanged.
+- Added `diagonalise`, which returns the energies and eigenstates of the Hilbert-space Hamiltonian of a spin system at a
+given static field (`B` as in `hamiltonian`, zero allowed) as an `EnergyLevels` object: ascending energies in Hz or
+rad/s, eigenstates in the product basis, the magnetic quantum numbers of the basis states and the transition
+frequencies.
+- Added three layers of the molecule to `spinguin.visualisation.plot_spin_system`: the van der Waals solid (cut
+exactly at the intersections of the atomic spheres), the hydrodynamic ellipsoid of the rotational diffusion, and the
+ellipsoid of the rotational correlation times. The ellipsoids and spheres are outlined with their three principal
+sections. The layers need a molecule (the argument `molecule` or
+`relaxation.molecule`) and no correlation times, which default to the Perrin ratios of the molecule. Added
+`Molecule.centroid`, the centroid of the van der Waals solid.
 - Fixed: the quadrupolar interaction tensors (`Q_intr_tensors`) were zero for every nucleus with a negative
 quadrupole moment (for example 7Li, 17O, 35Cl and 131Xe), so their quadrupolar relaxation and its cross terms were
 silently missing. A negative moment now reverses the sign of the coupling.

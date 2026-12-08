@@ -11,11 +11,18 @@ from __future__ import annotations
 
 import warnings
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Callable, Literal
 
 import numpy as np
 import scipy.sparse as sp
 
+from spinguin._core._changing_field import (
+    FIELD_SAMPLES,
+    _hamiltonian_parts,
+    _propagate_changing_field,
+    _quasi_static_parameter,
+    _relaxation_along,
+)
 from spinguin._core._hamiltonian import hamiltonian, rotating_frame_irradiation_hamiltonian
 from spinguin._core._interactions import field_vector, resonance_frequencies, resonance_frequency
 from spinguin._core._la import expm
@@ -34,21 +41,188 @@ if TYPE_CHECKING:
     from spinguin._core._spin_system import SpinSystem
 
 
+# A component of a field that is given as a function counts as zero below this magnitude in T, or below this fraction of
+# the largest component.
+FIELD_ROUNDING = 1e-18
+FIELD_ROUNDING_RELATIVE = 1e-12
+
+
+def _field_text(B: np.ndarray) -> str:
+    """
+    Write a field in T, as a number if it is along z.
+    """
+    if B[0] == 0 and B[1] == 0:
+        return f"{B[2]:g} T"
+
+    return f"({B[0]:g}, {B[1]:g}, {B[2]:g}) T"
+
+
 class Field:
     """
-    Static magnetic field that is on during a step and holds its value afterwards.
+    Static magnetic field during a step, which holds its final value afterwards.
 
     Parameters
     ----------
-    B : float or array-like of length 3
-        Field in T. A scalar is the component along z and an array holds the components along x, y and z.
+    B : float, array-like of length 3 or callable
+        Field in T. A scalar is the component along z and an array holds the components along x, y and z. For a field
+        that changes during the step, give a function of the time in seconds from the start of the step that returns
+        such a value. ``Ramp`` is the shorthand for a change from one value to another.
     """
 
-    def __init__(self, B: float | tuple | list | np.ndarray) -> None:
-        self.B = field_vector(B)
+    # A field of its own does not depend on the field that is on before the step.
+    needs_held = False
+
+    def __init__(self, B: float | tuple | list | np.ndarray | Callable) -> None:
+
+        # A function describes a field that changes, anything else is a constant field.
+        self.function = B if callable(B) else None
+        self.B = None if callable(B) else field_vector(B)
+
+    @property
+    def changes(self) -> bool:
+        """
+        True if the field changes during the step.
+        """
+        return self.B is None
+
+    def at(self, time: float, held: np.ndarray | None=None) -> np.ndarray:
+        """
+        Return the field at a time.
+
+        Parameters
+        ----------
+        time : float
+            Time in seconds from the start of the step.
+        held : ndarray, default=None
+            Field that is on before the step, which a ramp may start from.
+
+        Returns
+        -------
+        ndarray
+            Field components along x, y and z in T.
+        """
+        if self.function is None:
+            return self.B
+
+        # Rounding errors of the function, such as the sine of pi next to a larger component, are not fields.
+        B = field_vector(self.function(time))
+        return np.where(np.abs(B) < max(FIELD_ROUNDING, FIELD_ROUNDING_RELATIVE*np.abs(B).max()), 0.0, B)
+
+    def final(self, duration: float, held: np.ndarray | None=None) -> np.ndarray:
+        """
+        Return the field at the end of a step of the given duration, which is held afterwards.
+
+        Parameters
+        ----------
+        duration : float
+            Duration of the step in seconds.
+        held : ndarray, default=None
+            Field that is on before the step.
+
+        Returns
+        -------
+        ndarray
+            Field components along x, y and z in T.
+        """
+        return self.at(duration, held)
 
     def __repr__(self) -> str:
-        return f"Field(B={tuple(float(b) for b in self.B)} T)"
+        return "Field(B(t))" if self.changes else f"Field(B={tuple(float(b) for b in self.B)} T)"
+
+
+class _RampField(Field):
+    """
+    Field that goes from one value to another along a given shape, see ``Ramp``.
+
+    Parameters
+    ----------
+    duration : float
+        Duration of the ramp in seconds.
+    end : float or array-like of length 3
+        Field at the end in T.
+    start : float or array-like of length 3 or None
+        Field at the start in T. None is the field that is on before the step.
+    shape : str or callable
+        Shape of the ramp.
+    tau : float or None
+        Time constant of the exponential shape in seconds.
+
+    Raises
+    ------
+    ValueError
+        Raised if the shape or its time constant is not valid.
+    """
+
+    def __init__(
+        self,
+        duration: float,
+        end: float | tuple | list | np.ndarray,
+        start: float | tuple | list | np.ndarray | None,
+        shape: str | Callable,
+        tau: float | None,
+    ) -> None:
+
+        # Check the shape and its time constant.
+        if not callable(shape) and shape not in ("linear", "exponential", "cosine"):
+            raise ValueError("The shape of a ramp is 'linear', 'exponential', 'cosine' or a function.")
+        if callable(shape) and not (np.isclose(shape(0.0), 0) and np.isclose(shape(1.0), 1)):
+            raise ValueError("A shape function must go from 0 at 0 to 1 at 1.")
+        if (shape == "exponential") != (tau is not None):
+            raise ValueError("The time constant 'tau' belongs to the exponential shape, which needs it.")
+        if tau is not None and tau <= 0:
+            raise ValueError("The time constant 'tau' must be positive.")
+
+        self.function = None
+        self.B = None
+        self.duration = duration
+        self.end = field_vector(end)
+        self.start = None if start is None else field_vector(start)
+        self.shape = shape
+        self.tau = tau
+
+    @property
+    def needs_held(self) -> bool:
+        """
+        True if the ramp starts from the field that is on before the step.
+        """
+        return self.start is None
+
+    def progress(self, time: float) -> float:
+        """
+        Return the fraction of the change that has happened at a time, from 0 at the start to 1 at the end.
+
+        Parameters
+        ----------
+        time : float
+            Time in seconds from the start of the ramp.
+
+        Returns
+        -------
+        float
+            Fraction of the change.
+        """
+        u = min(max(time/self.duration, 0.0), 1.0)
+        if self.shape == "linear":
+            return u
+        if self.shape == "cosine":
+            return (1 - np.cos(np.pi*u))/2
+        if self.shape == "exponential":
+            return np.expm1(-u*self.duration/self.tau)/np.expm1(-self.duration/self.tau)
+
+        return self.shape(u)
+
+    def at(self, time: float, held: np.ndarray | None=None) -> np.ndarray:
+        start = held if self.start is None else self.start
+        return start + (self.end - start)*self.progress(time)
+
+    def final(self, duration: float, held: np.ndarray | None=None) -> np.ndarray:
+        return self.end
+
+    def __repr__(self) -> str:
+        start = "the held field" if self.start is None else _field_text(self.start)
+        shape = "function" if callable(self.shape) else self.shape
+        tau = "" if self.tau is None else f", tau={self.tau:g} s"
+        return f"from {start} to {_field_text(self.end)}, {shape}{tau}"
 
 
 class Drive:
@@ -113,7 +287,7 @@ class Step:
     Interval of time in which the listed controls are on.
 
     Simultaneous channels are listed together. A step without controls is free evolution. The static field is held
-    after the step.
+    after the step, at its final value if it changes during the step.
 
     Parameters
     ----------
@@ -123,11 +297,15 @@ class Step:
         Controls that are on during the step. At most one ``Field``, and at most one ``Drive`` per isotope.
     label : str, default=None
         Optional label used in the description.
+    slices : int, default=None
+        Number of slices of constant field with which a field that changes during the step is simulated. By default
+        ``simulate`` chooses it. Give it for a field that oscillates, which the automatic choice may not resolve. If
+        states are recorded, it is rounded up to a multiple of ``record_points``.
 
     Raises
     ------
     ValueError
-        Raised if the duration is negative or the controls are not allowed.
+        Raised if the duration is negative or the controls or the slices are not allowed.
     """
 
     def __init__(
@@ -135,6 +313,7 @@ class Step:
         duration: float,
         *controls: Field | Drive,
         label: str | None=None,
+        slices: int | None=None,
     ) -> None:
 
         # Check the duration and the combination of controls.
@@ -150,11 +329,20 @@ class Step:
             raise ValueError("A step can have at most one Drive per isotope.")
         if drives and duration == 0:
             raise ValueError("A step with a drive needs a positive duration, use Rotate for an instantaneous rotation.")
+        changes = bool(fields) and fields[0].changes
+        if changes and duration == 0:
+            raise ValueError("A field that changes needs a step of positive duration, "
+                             "use SetField for a sudden change.")
+        if changes and drives:
+            raise ValueError("A drive cannot be on while the static field changes, because its frame needs one field.")
+        if slices is not None and (not changes or slices < 1):
+            raise ValueError("'slices' is a positive number for a step whose field changes.")
 
         self.duration = duration
         self.field = fields[0] if fields else None
         self.drives = drives
         self.label = label
+        self.slices = slices
 
     def __repr__(self) -> str:
         controls = [repr(control) for control in ([self.field] if self.field else []) + self.drives]
@@ -188,6 +376,56 @@ class SetField(Step):
 
     def __init__(self, B: float | tuple | list | np.ndarray) -> None:
         super().__init__(0.0, Field(B))
+
+
+class Ramp(Step):
+    """
+    Change the static field gradually from one value to another, which is then held.
+
+    The field is ``start + (end - start) s(t)``, where ``s`` goes from 0 to 1 over the duration. For a field vector all
+    components follow the same ``s``, so the field moves along a straight line. For another path, such as a rotation of
+    a field of fixed strength, use ``Step`` with a ``Field`` that is a function of time.
+
+    Parameters
+    ----------
+    duration : float
+        Duration in seconds.
+    end : float or array-like of length 3
+        Field at the end in T, see ``Field``.
+    start : float or array-like of length 3, default=None
+        Field at the start in T. By default the ramp starts from the field that is on. Another value is a sudden change
+        at the start.
+    shape : {'linear', 'exponential', 'cosine'} or callable, default='linear'
+        Shape ``s`` of the ramp. ``'exponential'`` is ``(1 - exp(-t/tau)) / (1 - exp(-duration/tau))``, which for
+        ``duration = tau ln(start/end)`` is the decay ``start * exp(-t/tau)``. ``'cosine'`` is
+        ``(1 - cos(pi t/duration)) / 2``, which starts and ends smoothly. A function gets ``t/duration`` and must go
+        from 0 to 1.
+    tau : float, default=None
+        Time constant of the exponential shape in seconds.
+    slices : int, default=None
+        Number of slices of constant field of the simulation, see ``Step``.
+
+    Raises
+    ------
+    ValueError
+        Raised if the duration is not positive or the shape is not valid.
+    """
+
+    def __init__(
+        self,
+        duration: float,
+        end: float | tuple | list | np.ndarray,
+        start: float | tuple | list | np.ndarray | None=None,
+        shape: str | Callable="linear",
+        tau: float | None=None,
+        slices: int | None=None,
+    ) -> None:
+        if duration <= 0:
+            raise ValueError("A ramp needs a positive duration, use SetField for a sudden change.")
+        super().__init__(duration, _RampField(duration, end, start, shape, tau), slices=slices)
+
+    def __repr__(self) -> str:
+        return f"Ramp({self.duration:g} s, {self.field!r})"
 
 
 class Pulse(Step):
@@ -380,6 +618,43 @@ def _rotation_groups(elements: list) -> list[int]:
     return starts
 
 
+def _field_history(elements: list) -> list:
+    """
+    Find the static field at the start and at the end of each element.
+
+    The field is None where the experiment has not set it. A ramp that starts from such a field uses
+    ``parameters.magnetic_field``.
+
+    Parameters
+    ----------
+    elements : list
+        Flat list of elements.
+
+    Returns
+    -------
+    history : list of tuple
+        Field at the start and at the end of each element. They differ if the field changes during the element.
+    """
+
+    held = None
+    history = []
+    for element in elements:
+        if isinstance(element, Initial) and element.field is not None:
+            held = element.field
+        if isinstance(element, Step) and element.field is not None:
+            if held is None and element.field.needs_held:
+                held = field_vector(None)
+            if element.field.changes:
+                history.append((element.field.at(0.0, held), element.field.final(element.duration, held)))
+            else:
+                history.append((element.field.B, element.field.B))
+            held = history[-1][1]
+        else:
+            history.append((held, held))
+
+    return history
+
+
 class Experiment:
     """
     Ordered list of elements that describes an experiment.
@@ -439,6 +714,9 @@ class Experiment:
         """
         Return the static field if it is the same during the whole experiment, otherwise None.
         """
+
+        if any(isinstance(e, Step) and e.field is not None and e.field.changes for e in self.elements):
+            return None
 
         # Follow the held field through the elements and collect the field at each element that evolves or acquires.
         held = None
@@ -515,6 +793,10 @@ class Result:
         Fraction of the element that had passed when each state was recorded. The initial state has 1.
     approximations : list of str
         Approximations that were used.
+    trajectory_fields : ndarray
+        Static field in T at the time of each recorded state, one row for each state.
+    slices : list of int
+        Number of slices of each step in which the static field changes, in order.
     """
 
     signals: list = field(default_factory=list)
@@ -525,6 +807,8 @@ class Result:
     trajectory_elements: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=int))
     trajectory_progress: np.ndarray = field(default_factory=lambda: np.zeros(0))
     approximations: list = field(default_factory=list)
+    trajectory_fields: np.ndarray = field(default_factory=lambda: np.zeros((0, 3)))
+    slices: list = field(default_factory=list)
 
     @property
     def signal(self) -> np.ndarray:
@@ -737,6 +1021,7 @@ def simulate(
     spin_system: SpinSystem,
     experiment: Experiment,
     record_points: int=0,
+    tolerance: float=1e-4,
 ) -> Result:
     """
     Simulate an experiment on a spin system.
@@ -748,8 +1033,15 @@ def simulate(
     ``rotating_frame`` and the rotating-wave approximation of the drive. The global ``parameters.magnetic_field`` is
     only the default of the initial field and is never changed.
 
-    Approximations of the treatment are recorded in ``Result.approximations``. Not yet implemented are shaped
-    waveforms, drives in the laboratory frame, chemical exchange during steps and the receiver phase.
+    A step in which the static field changes is cut into slices of constant field, at the value of the middle of each
+    slice, and the relaxation superoperator is that of the field at the time (quasi-static). This is valid if the field
+    changes little within the rotational correlation time ``tau_c``, that is, ``|gamma| dB tau_c`` is much smaller
+    than one for the change ``dB`` within ``tau_c``. A warning is given if it exceeds 0.1 for more than 1 % of such a
+    step. The level splittings of the spin system and the relaxation times do not limit how fast the field may change.
+    Processes with a long memory that are treated as relaxation, such as ``relaxation.sr2k``, are an exception.
+
+    Approximations of the treatment are recorded in ``Result.approximations``. Not yet implemented are shaped drives,
+    drives in the laboratory frame, chemical exchange during steps and the receiver phase.
 
     Parameters
     ----------
@@ -762,6 +1054,9 @@ def simulate(
         each step that has a duration and each acquisition, evenly spaced in the rotation angle, the time or the points
         of the acquisition, in addition to the initial state. The recorded states are in ``Result.trajectory``. With 0,
         no states are recorded.
+    tolerance : float, default=1e-4
+        Accuracy of the automatic number of slices of a step in which the static field changes: the number is doubled
+        until the states change by less than this, relative to their size without the unit operator.
 
     Returns
     -------
@@ -793,6 +1088,10 @@ def simulate(
     rotations = {}
     fields_used = set()
     drives_used = False
+    hamiltonian_parts = None
+    field_relaxations = {}
+    quasi_static = 0.0
+    fields_recorded = []
     times_recorded = []
     elements_recorded = []
     progress_recorded = []
@@ -817,10 +1116,13 @@ def simulate(
             rotations[key] = _rotation(spin_system, Rotate(isotope, angle, phase))
         return rotations[key]
 
-    def record(rho_lab, key_B, time_point, progress):
-        """Store a state at a time, in the rotating frame if there is one."""
-        rho_recorded = rho_lab if frame is None else _to_rotating_frame(rho_lab, frame_frequencies[key_B], time_point)
+    def record(rho_lab, B_now, time_point, progress):
+        """Store a state at a time, in the rotating frame if there is one, and the field at that time."""
+        rho_recorded = rho_lab
+        if frame is not None:
+            rho_recorded = _to_rotating_frame(rho_lab, frame_frequencies[tuple(B_now)], time_point)
         result.trajectory.append(rho_recorded)
+        fields_recorded.append(B_now)
         times_recorded.append(time_point)
         elements_recorded.append(index)
         progress_recorded.append(progress)
@@ -829,10 +1131,67 @@ def simulate(
     for index, element in enumerate(experiment.elements):
 
         # The held field changes with an explicit field of the element.
+        changes = isinstance(element, Step) and element.field is not None and element.field.changes
         if isinstance(element, Initial) and element.field is not None:
             held_field = element.field
-        elif isinstance(element, Step) and element.field is not None:
+        elif isinstance(element, Step) and element.field is not None and not changes:
             held_field = element.field.B
+
+        # A step in which the field changes is propagated in slices of constant field, see _changing_field.
+        if changes:
+            if held_field is None and element.field.needs_held:
+                held_field = field_vector(None)
+
+            def field_at(time, step=element, held=held_field):
+                return step.field.at(time, held)
+
+            samples = np.array([field_at(time) for time in np.linspace(0, element.duration, FIELD_SAMPLES)])
+            if hamiltonian_parts is None:
+                hamiltonian_parts = _hamiltonian_parts(spin_system)
+
+            # Build the relaxation superoperator along the fields of the step and check that it may be quasi-static.
+            R_of_B = None
+            if spin_system.relaxation.theory is not None:
+                key = (id(element), None if held_field is None else tuple(held_field))
+                if key not in field_relaxations:
+                    field_relaxations[key] = _relaxation_along(spin_system, samples)
+                    if field_relaxations[key][1] is None:
+                        warnings.warn("The field does not move along a line, so the relaxation superoperator is built "
+                                      "for every slice, which is slow.")
+                R_of_B = field_relaxations[key][0]
+                if spin_system.relaxation.theory == "redfield":
+                    largest, fraction = _quasi_static_parameter(spin_system, field_at, element.duration)
+                    quasi_static = max(quasi_static, largest)
+                    if fraction > 0.01:
+                        warnings.warn(
+                            f"The field changes strongly within the correlation time (|gamma| dB tau_c up to "
+                            f"{largest:.2g}), so the relaxation superoperator of the present field is not valid."
+                        )
+
+            # Propagate, with the recorded states at the ends of equal segments of the step. The automatic choice of the
+            # slices compares the states at eight or more times, and a given number needs the recorded times only.
+            nsegments = max(record_points, 1)
+            if element.slices is None:
+                nsegments *= int(np.ceil(8 / nsegments))
+            states, nslices, error = _propagate_changing_field(
+                hamiltonian_parts, R_of_B, field_at, element.duration, rho, nsegments, element.slices, tolerance
+            )
+            if error is not None and error > tolerance:
+                warnings.warn(f"The slices of {element!r} did not converge: estimated error {error:.2g}.")
+            for k in range(1, record_points + 1):
+                time_point = element.duration * k / record_points
+                record(states[k * nsegments // record_points - 1], field_at(time_point), time_now + time_point,
+                       k / record_points)
+            rho = states[-1]
+
+            # Hold the final field and note what was done.
+            fields_used.update(tuple(B_sample) for B_sample in samples[::250])
+            held_field = element.field.final(element.duration, held_field)
+            time_now += element.duration
+            result.slices.append(nslices)
+            estimate = "as given" if error is None else f"estimated error {error:.1e}"
+            result.approximations.append(f"{element!r}: {nslices} slices of constant field, {estimate}.")
+            continue
 
         # Resolve the held field of the elements that need it, using the global field before any field is set.
         needs_field = isinstance(element, (Step, Acquire, Rotate)) or (
@@ -854,7 +1213,7 @@ def simulate(
         if isinstance(element, Initial):
             rho = equilibrium_state(spin_system, B=B) if element.state is None else state(spin_system, element.state)
             if record_points > 0:
-                record(rho, key_B, time_now, 1.0)
+                record(rho, B, time_now, 1.0)
 
         # Apply an ideal rotation, in the rotating frame if there is one.
         elif isinstance(element, Rotate):
@@ -872,7 +1231,7 @@ def simulate(
                         rho_part = partial @ rho_part
                     if frame is not None:
                         rho_part = _to_rotating_frame(rho_part, omega, time_now, inverse=True)
-                    record(rho_part, key_B, time_now, k / record_points)
+                    record(rho_part, B, time_now, k / record_points)
             if frame is None:
                 rho = U @ rho
             else:
@@ -901,7 +1260,7 @@ def simulate(
                     rho_step = rho
                     for k in range(1, record_points + 1):
                         rho_step = step_propagator @ rho_step
-                        record(rho_step, key_B, time_now + element.duration * k / record_points,
+                        record(rho_step, B, time_now + element.duration * k / record_points,
                                k / record_points)
                 rho = propagators[key] @ rho
 
@@ -935,7 +1294,7 @@ def simulate(
                         for k in range(1, record_points + 1):
                             rho_step = step_propagator @ rho_step
                             time_step = time_now + element.duration * k / record_points
-                            record(_to_rotating_frame(rho_step, omega, time_step, inverse=True), key_B, time_step,
+                            record(_to_rotating_frame(rho_step, omega, time_step, inverse=True), B, time_step,
                                    k / record_points)
                 rho_rotating = propagators[key] @ _to_rotating_frame(rho, omega, time_now)
                 rho = _to_rotating_frame(rho_rotating, omega, time_now + element.duration, inverse=True)
@@ -963,7 +1322,7 @@ def simulate(
             for point in range(element.npoints):
                 time_point = time_now + point * element.dwell
                 if point in recorded:
-                    record(rho, key_B, time_point, point / max(element.npoints - 1, 1))
+                    record(rho, B, time_point, point / max(element.npoints - 1, 1))
                 rho_measured = rho if frame is None else _to_rotating_frame(rho, frame_frequencies[key_B], time_point)
                 for row, observable_vector in enumerate(observable_vectors):
                     signal[row, point] = (observable_vector @ rho_measured).trace()
@@ -989,6 +1348,10 @@ def simulate(
                 "Relaxation superoperator of the static field held at each time (quasi-static), also when the field "
                 "has just changed."
             )
+        if quasi_static > 0:
+            result.approximations.append(
+                f"Largest |gamma| dB tau_c of a changing field: {quasi_static:.1e} (quasi-static if much below 1)."
+            )
         if any(B[0] != 0 or B[1] != 0 or B[2] < 0 for B in map(np.array, fields_used)):
             result.approximations.append(
                 "Relaxation superoperator built along z and rotated onto the field (isotropic tumbling)."
@@ -998,5 +1361,6 @@ def simulate(
     result.trajectory_times = np.array(times_recorded)
     result.trajectory_elements = np.array(elements_recorded, dtype=int)
     result.trajectory_progress = np.array(progress_recorded)
+    result.trajectory_fields = np.array(fields_recorded).reshape(-1, 3)
 
     return result

@@ -6,11 +6,14 @@ import importlib.util
 import os
 import tempfile
 import unittest
+import warnings
 
 import numpy as np
 
 import spinguin as sg
-from spinguin.visualisation._plot_spin_system import _bond_pairs, _tensor_surface
+from spinguin._core._relaxation import Perrin_factors
+from spinguin.visualisation._plot_spin_system import (
+    _bond_pairs, _clip_sphere, _ellipsoid_surface, _sphere_grid, _tensor_surface)
 from spinguin.visualisation._plot_vector import FRAME_RATE, SLIDER_STEPS, TRAIL_POINTS
 from spinguin.visualisation._vector import _cone_mesh, _trail
 
@@ -85,21 +88,45 @@ class TestVisualisation(unittest.TestCase):
         bonds = {tuple(sorted(pair)) for pair in _bond_pairs(elements, ss.xyz)}
         self.assertEqual(bonds, {(0, 1), (1, 2), (0, 3), (0, 4), (0, 5)})
 
-    def test_plot_spin_system(self):
+    def _layers(self, figure) -> dict:
         """
-        Test the layers of the figure, their visibility and the quadrupolar coupling constant.
-        """
-        figure = sg.visualisation.plot_spin_system(self._spin_system())
+        Group the traces of a figure by their layer.
 
-        # Count the traces of each layer.
+        Parameters
+        ----------
+        figure : plotly.graph_objects.Figure
+            Figure of a spin system.
+
+        Returns
+        -------
+        dict
+            Traces of each layer, keyed by the legend group.
+        """
         layers = {}
         for trace in figure.data:
             if trace.legendgroup:
                 layers.setdefault(trace.legendgroup, []).append(trace)
 
-        # One surface per tensor, one line per pair of spins and the two traces of the grid.
+        return layers
+
+    def test_plot_spin_system(self):
+        """
+        Test the layers of the figure, their visibility and the quadrupolar coupling constant.
+        """
+        ss = self._spin_system()
+        layers = self._layers(sg.visualisation.plot_spin_system(ss))
+
+        # One surface per tensor, one line per pair of spins and the two traces of the grid. The layers of the molecule
+        # are not drawn without a molecule, even though the spin system has coordinates.
         counts = {k: len(v) for k, v in layers.items()}
         self.assertEqual(counts, {"shielding": 1, "efg": 1, "couplings": 15, "grid": 2})
+
+        # With a molecule, the solid has one surface per atom, and the ellipsoids a surface and an outline.
+        figure = sg.visualisation.plot_spin_system(ss, molecule=sg.Molecule(ss.isotopes, ss.xyz))
+        layers = self._layers(figure)
+        counts = {k: len(v) for k, v in layers.items()}
+        self.assertEqual(counts, {"shielding": 1, "efg": 1, "couplings": 15, "solid": 6, "ellipsoid": 2,
+                                  "correlation": 2, "grid": 2})
 
         # Every layer is hidden at first, except the grid, and has one legend entry.
         for layer, traces in layers.items():
@@ -114,6 +141,215 @@ class TestVisualisation(unittest.TestCase):
 
         # The field gradient corresponds to the computed coupling constant of -4.72 MHz.
         self.assertIn("C_Q: -4.7", layers["efg"][0].hovertext)
+
+        # The molecule of the relaxation is used when none is given.
+        ss.relaxation.molecule = sg.Molecule(ss.isotopes, ss.xyz)
+        self.assertIn("solid", self._layers(sg.visualisation.plot_spin_system(ss)))
+
+    def test_ellipsoid_surface(self):
+        """
+        Test that the vertices of an ellipsoid obey its equation in the frame of the principal axes.
+        """
+        # Rotate the principal axes about z and move the centre.
+        angle = 0.7
+        axes = np.array([[np.cos(angle), -np.sin(angle), 0], [np.sin(angle), np.cos(angle), 0], [0, 0, 1]])
+        semi_axes = np.array([3.0, 2.0, 1.0])
+        centre = np.array([1.0, -2.0, 0.5])
+        vertices, triangles = _ellipsoid_surface(semi_axes, axes, centre)
+
+        # Express the vertices in the principal frame and check the equation of the ellipsoid.
+        principal = (vertices - centre) @ axes
+        self.assertTrue(np.allclose(np.sum((principal / semi_axes)**2, axis=1), 1))
+        self.assertEqual(triangles.max(), len(vertices) - 1)
+
+        # The poles of the grid lie on the third principal axis.
+        self.assertTrue(np.allclose(vertices[0], centre + semi_axes[2]*axes[:, 2]))
+
+    def test_van_der_waals_solid(self):
+        """
+        Test that the solid consists of the outer parts of the atomic spheres, cut exactly at the intersections.
+        """
+        ss = self._spin_system()
+        figure = sg.visualisation.plot_spin_system(ss, molecule=sg.Molecule(ss.isotopes, ss.xyz))
+        traces = self._layers(figure)["solid"]
+
+        # Every vertex lies on its sphere and outside the other spheres, and so do the centres of the triangles up to
+        # the sagitta of the mesh, so that no part of a sphere reaches into its neighbours.
+        radii = np.array([1.70, 1.70, 1.55, 1.20, 1.20, 1.20])
+        full = 2*24*48
+        for atom, trace in enumerate(traces):
+            vertices = np.array([trace.x, trace.y, trace.z]).T
+            self.assertTrue(np.allclose(np.linalg.norm(vertices - ss.xyz[atom], axis=1), radii[atom], atol=1e-3))
+            triangle_centres = vertices[np.array([trace.i, trace.j, trace.k]).T].mean(axis=1)
+            for other in set(range(6)) - {atom}:
+                self.assertTrue(np.all(np.linalg.norm(vertices - ss.xyz[other], axis=1) >= radii[other] - 1e-3))
+                self.assertTrue(np.all(np.linalg.norm(triangle_centres - ss.xyz[other], axis=1) >= radii[other] - 5e-3))
+
+            # Each sphere has fewer triangles than a full sphere, because its neighbours overlap it.
+            self.assertLess(len(trace.i), full)
+
+    def test_clip_sphere(self):
+        """
+        Test the clipping of a sphere at a second sphere and the case without a second sphere.
+        """
+        n, triangles = _sphere_grid(25, 48)
+        centre, other = np.zeros(3), np.array([0.0, 0.0, 2.0])
+
+        # The part of the unit sphere inside the sphere of radius 1.5 at z = 2 is cut away. The new vertices lie on
+        # both spheres, and no vertex is inside the other sphere.
+        vertices, kept = _clip_sphere(n, triangles, centre, 1.0, other[np.newaxis], np.array([1.5]))
+        used = np.unique(kept)
+        self.assertTrue(np.allclose(np.linalg.norm(vertices[used], axis=1), 1.0))
+        self.assertTrue(np.all(np.linalg.norm(vertices[used] - other, axis=1) >= 1.5 - 1e-9))
+        new = used[used >= len(n)]
+        self.assertGreater(len(new), 40)
+        self.assertTrue(np.allclose(np.linalg.norm(vertices[new] - other, axis=1), 1.5, atol=1e-9))
+
+        # The cut is the circle of the two spheres at z = (1 + 4 - 2.25)/4, and the cap towards the other sphere is gone.
+        self.assertTrue(np.allclose(vertices[new, 2], (1.0 + 4.0 - 2.25) / 4.0, atol=1e-9))
+        self.assertLess(vertices[used, 2].max(), (1.0 + 4.0 - 2.25) / 4.0 + 1e-9)
+
+        # Without another sphere nothing is cut, and the triangles are unchanged.
+        vertices, kept = _clip_sphere(n, triangles, centre, 1.0, np.zeros((0, 3)), np.zeros(0))
+        self.assertEqual(len(kept), len(triangles))
+        self.assertEqual(len(vertices), len(n))
+
+    def _diffusion_system(self, model: str) -> sg.SpinSystem:
+        """
+        Create the acetonitrile spin system with a molecule and correlation times.
+
+        Parameters
+        ----------
+        model : {'iso', 'aniso'}
+            Rotational diffusion model of ``auto_tau_c``.
+
+        Returns
+        -------
+        SpinSystem
+            Spin system with ``relaxation.molecule`` and ``relaxation.tau_c`` set.
+        """
+        ss = self._spin_system()
+        sg.parameters.temperature = 298
+        ss.relaxation.molecule = sg.Molecule(ss.isotopes, ss.xyz)
+        ss.relaxation.auto_tau_c(0.00037, model=model)
+
+        return ss
+
+    def _principal(self, trace, molecule) -> np.ndarray:
+        """
+        Express the points of a trace relative to the centroid in the principal frame of a molecule.
+
+        Parameters
+        ----------
+        trace : plotly trace
+            Trace with the coordinates x, y and z.
+        molecule : Molecule
+            Molecule that defines the frame.
+
+        Returns
+        -------
+        ndarray
+            Coordinates along the principal axes in Å, with NaN for the gaps between lines.
+        """
+        return (np.array([trace.x, trace.y, trace.z], dtype=float).T - molecule.centroid) @ molecule.principal_axes
+
+    def test_rotational_diffusion_anisotropic(self):
+        """
+        Test the hydrodynamic ellipsoid, the ellipsoid of the correlation times and their outlines.
+        """
+        ss = self._diffusion_system("aniso")
+        molecule = ss.relaxation.molecule
+        layers = self._layers(sg.visualisation.plot_spin_system(ss))
+        tau_c = ss.relaxation.tau_c
+
+        # Both layers have a surface and an outline, and are hidden at first.
+        for layer in ("ellipsoid", "correlation"):
+            self.assertEqual(len(layers[layer]), 2)
+            self.assertTrue(all(t.visible == "legendonly" for t in layers[layer]))
+
+        # The surface of the hydrodynamic ellipsoid has the semi-axes of the molecule along its principal axes.
+        principal = self._principal(layers["ellipsoid"][0], molecule)
+        self.assertTrue(np.allclose(np.sum((principal / molecule.semi_axes)**2, axis=1), 1, atol=1e-3))
+
+        # The semi-axes of the correlation-time ellipsoid are proportional to the correlation times, with the volume
+        # of the hydrodynamic ellipsoid. The axis of the fastest rotation, the long axis, is the shortest.
+        principal = np.abs(self._principal(layers["correlation"][0], molecule))
+        semi_axes = principal.max(axis=0)
+        self.assertTrue(np.allclose(semi_axes / semi_axes.max(), tau_c / tau_c.max(), atol=1e-2))
+        self.assertTrue(np.isclose(np.prod(semi_axes), molecule.hydrodynamic_radius**3, rtol=2e-2))
+        self.assertEqual(np.argmin(semi_axes), 0)
+
+        # The outline holds three closed principal sections, each on the surface and in a principal plane.
+        for layer, expected in (("ellipsoid", molecule.semi_axes), ("correlation", semi_axes)):
+            principal = self._principal(layers[layer][1], molecule)
+            sections = np.split(principal, np.where(np.isnan(principal[:, 0]))[0])
+            sections = [s[~np.isnan(s[:, 0])] for s in sections if np.any(~np.isnan(s[:, 0]))]
+            self.assertEqual(len(sections), 3)
+            for section, flat in zip(sections, (2, 0, 1)):
+                self.assertTrue(np.allclose(section[:, flat], 0, atol=1e-3))
+                self.assertTrue(np.allclose(np.sum((section / expected)**2, axis=1), 1, atol=2e-2))
+                self.assertTrue(np.allclose(section[0], section[-1], atol=1e-3))
+
+        # The hover text of the surface lists D = 1/(6 tau_c) and tau_c of the three axes, and no axis lines are drawn.
+        hover = layers["ellipsoid"][0].hovertext
+        for index in range(3):
+            self.assertIn(f"axis {index + 1}: semi-axis {molecule.semi_axes[index]:.3f} Å", hover)
+            self.assertIn(f"D = {1 / (6*tau_c[index]) / 1e9:.3f}e9 1/s", hover)
+            self.assertIn(f"tau_c = {tau_c[index]*1e12:.2f} ps", hover)
+        self.assertFalse(any(getattr(t, "mode", None) == "lines+text" for t in layers["ellipsoid"] + layers["correlation"]))
+
+    def test_rotational_diffusion_without_correlation_times(self):
+        """
+        Test that the layers of the molecule need no relaxation calculation and use the Perrin ratios.
+        """
+        ss = self._spin_system()
+        molecule = sg.Molecule(ss.isotopes, ss.xyz)
+        self.assertIsNone(ss.relaxation.tau_c)
+        layers = self._layers(sg.visualisation.plot_spin_system(ss, molecule=molecule))
+
+        # The ratios of the correlation times follow from the Perrin factors of the semi-axes of the molecule, so that
+        # the long axis of this prolate molecule rotates fastest.
+        factors = Perrin_factors(*molecule.semi_axes)
+        semi_axes = np.abs(self._principal(layers["correlation"][0], molecule)).max(axis=0)
+        self.assertTrue(np.allclose(semi_axes / semi_axes.max(), factors / factors.max(), atol=1e-2))
+        self.assertEqual(np.argmin(semi_axes), 0)
+
+        # The hover text reports relative correlation times, because the absolute ones need a temperature and viscosity.
+        hover = layers["correlation"][0].hovertext
+        self.assertIn(f"axis {np.argmax(factors) + 1}: semi-axis", hover)
+        self.assertIn("relative tau_c = 1.000", hover)
+        self.assertNotIn(" ps", hover)
+
+        # The correlation times of the spin system are not set by the figure.
+        self.assertIsNone(ss.relaxation.tau_c)
+
+    def test_rotational_diffusion_isotropic_and_missing(self):
+        """
+        Test the spheres of isotropic rotational diffusion and the cases where the layers are not drawn.
+        """
+        # Isotropic correlation time: the sphere of the hydrodynamic radius with three outlines in the axes of the frame
+        # of the figure, and no axes, for both layers.
+        ss = self._diffusion_system("iso")
+        molecule = ss.relaxation.molecule
+        layers = self._layers(sg.visualisation.plot_spin_system(ss))
+        for layer in ("ellipsoid", "correlation"):
+            self.assertEqual(len(layers[layer]), 2)
+            for trace in layers[layer]:
+                points = np.array([trace.x, trace.y, trace.z], dtype=float).T
+                points = points[~np.isnan(points[:, 0])]
+                distances = np.linalg.norm(points - molecule.centroid, axis=1)
+                self.assertTrue(np.allclose(distances, molecule.hydrodynamic_radius, atol=1e-3))
+        outline = np.array([layers["ellipsoid"][1].x, layers["ellipsoid"][1].y, layers["ellipsoid"][1].z]).T
+        sections = np.split(outline, np.where(np.isnan(outline[:, 0]))[0])
+        sections = [s[~np.isnan(s[:, 0])] for s in sections if np.any(~np.isnan(s[:, 0]))]
+        for section, flat in zip(sections, (2, 0, 1)):
+            self.assertTrue(np.allclose(section[:, flat], molecule.centroid[flat], atol=1e-3))
+
+        # Without any molecule, no layer of the molecule is drawn, even if the correlation time is set.
+        ss = self._spin_system()
+        ss.relaxation.tau_c = 50e-12
+        layers = self._layers(sg.visualisation.plot_spin_system(ss))
+        self.assertFalse({"solid", "ellipsoid", "correlation"} & set(layers))
 
     def test_grid_and_sizes(self):
         """
@@ -406,7 +642,31 @@ class TestSaveVectorMovie(unittest.TestCase):
                 self.assertEqual(movie.n_frames, 4)
                 # A loop count of zero repeats the GIF endlessly.
                 self.assertEqual(movie.info["loop"], 0)
-                self.assertEqual(movie.size, (480, 256))
+                # The movie is 11 inches wide, and its height follows from the two vectors and four legend entries.
+                self.assertEqual(movie.size, (440, 191))
+
+
+    def test_subscript_glyphs(self):
+        """
+        Test that subscript digits in the names and in the label of the values are drawn without missing glyphs.
+        """
+        with tempfile.TemporaryDirectory() as folder, warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            with self.assertNoLogs("matplotlib", level="WARNING"):
+                sg.visualisation.save_vector_movie(_precession(3), os.path.join(folder, "movie.gif"), xlabel="τ₁ (ms)",
+                                                   names=["r₂", "r₃", "r₁"], vector_names=["S₀"], duration=0.5, fps=4,
+                                                   dpi=40)
+        self.assertEqual([str(item.message) for item in caught if "Glyph" in str(item.message)], [])
+
+    def test_subscripts(self):
+        """
+        Test that the subscripts and superscripts of Plotly and Unicode subscript digits become mathtext.
+        """
+        from spinguin.visualisation._save_vector_movie import _to_mathtext
+
+        self.assertEqual(_to_mathtext("I<sub>x</sub>"), r"I$\mathregular{_{x}}$")
+        self.assertEqual(_to_mathtext("10<sup>3</sup><br>r₁₂"),
+                         "10$\\mathregular{^{3}}$\nr$\\mathregular{_{12}}$")
 
 
 @unittest.skipUnless(importlib.util.find_spec("matplotlib"), "Matplotlib is not installed")
@@ -449,6 +709,44 @@ class TestPlotExperiment(unittest.TestCase):
         self.assertIn("1 ms", texts)
         self.assertEqual(labels[5], "delays")
         self.assertEqual(fig.axes[-1].texts[0].get_text(), "initial: thermal equilibrium at 2 T")
+
+    def test_ramp(self):
+        """
+        Test that a ramp is drawn with its ends, and with heights that tell values of different size apart.
+        """
+
+        import matplotlib
+        matplotlib.use("Agg")
+
+        experiment = sg.Experiment(
+            sg.Initial(field=1e-3),
+            sg.Ramp(0.1, 1e-8, shape="exponential", tau=0.01),
+            sg.SetField(0),
+            sg.Delay(0.01),
+        )
+        fig = sg.visualisation.plot_experiment(experiment)
+        ax = fig.axes[0]
+        texts = [text.get_text() for text in ax.texts]
+        self.assertIn("1 mT → 10 nT", texts)
+        self.assertIn("0 T", texts)
+
+        # Zero is in the middle of the row, and 10 nT and 1 mT are evenly spaced above it.
+        heights = ax.lines[0].get_ydata()
+        self.assertAlmostEqual(heights[0], 1.0)
+        self.assertAlmostEqual(min(heights), 0.5)
+        self.assertTrue(any(np.isclose(heights, 0.75)))
+
+        # The vector view of the experiment writes the ramp as one element.
+        sg.parameters.default()
+        sg.parameters.verbose = False
+        sg.parameters.temperature = 298
+        spin_system = sg.SpinSystem(["1H"])
+        spin_system.basis.max_spin_order = 1
+        spin_system.basis.build()
+        result = sg.simulate(spin_system, experiment, record_points=10)
+        figure = sg.visualisation.plot_experiment_vectors(spin_system, experiment, result, [{"vectors": ["1H"]}])
+        texts = [annotation.text for annotation in figure.layout.annotations]
+        self.assertIn("ramp 100 ms<br>B<sub>z</sub> = 1 mT → 10 nT", texts)
 
     def test_acquisition_on_the_channel_of_its_isotope(self):
         """

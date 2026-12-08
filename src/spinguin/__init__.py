@@ -29,6 +29,10 @@ from spinguin._core import (
     split_exchange_state,
     two_site_exchange_matrix,
 
+    # diagonalisation
+    EnergyLevels,
+    diagonalise,
+
     # experiment
     Acquire,
     Delay,
@@ -36,6 +40,7 @@ from spinguin._core import (
     Initial,
     Experiment,
     Field,
+    Ramp,
     Pulse,
     Repeat,
     Result,
@@ -83,6 +88,9 @@ from spinguin._core import (
 
     # parameters
     parameters,
+
+    # projection
+    project_superoperator,
 
     # propagation
     propagator,
@@ -161,6 +169,7 @@ __all__ = [
     "Initial",
     "Experiment",
     "Field",
+    "Ramp",
     "Pulse",
     "Repeat",
     "Result",
@@ -168,6 +177,10 @@ __all__ = [
     "SetField",
     "Step",
     "simulate",
+
+    # core: diagonalisation
+    "EnergyLevels",
+    "diagonalise",
 
     # core: hamiltonian
     "rotating_frame_irradiation_hamiltonian",
@@ -208,6 +221,9 @@ __all__ = [
 
     # core: parameters 
     "parameters",
+
+    # core: projection
+    "project_superoperator",
 
     # core: propagation
     "propagator",

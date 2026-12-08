@@ -56,7 +56,7 @@ def _sample_vdw_solid(
     xyz: np.ndarray,
     radii: np.ndarray,
     grid_spacing: float,
-) -> tuple[float, np.ndarray]:
+) -> tuple[float, np.ndarray, np.ndarray]:
     """
     Sample the van der Waals solid of a molecule on a uniform Cartesian grid.
 
@@ -80,6 +80,8 @@ def _sample_vdw_solid(
     covariance : ndarray
         Gyration tensor of the solid, that is, its second central moments per
         unit volume, in Å^2 with shape `(3, 3)`.
+    centroid : ndarray
+        Centroid of the solid in Å with shape `(3,)`.
     """
 
     # Construct the voxel-centre axes of a grid enclosing all atomic spheres.
@@ -127,7 +129,7 @@ def _sample_vdw_solid(
     covariance = moments - np.outer(mean, mean)
     volume = nvoxels * grid_spacing**3
 
-    return volume, covariance
+    return volume, covariance, mean
 
 
 class Molecule:
@@ -385,10 +387,10 @@ class Molecule:
         self._vdw_radii = vdw_radii
         self._vdw_solid_cache = None
 
-    def _vdw_solid(self) -> tuple[float, np.ndarray]:
+    def _vdw_solid(self) -> tuple[float, np.ndarray, np.ndarray]:
         """
-        Return the volume and the gyration tensor of the van der Waals solid,
-        sampling the solid only once.
+        Return the volume, the gyration tensor and the centroid of the van der
+        Waals solid, sampling the solid only once.
 
         Returns
         -------
@@ -397,6 +399,8 @@ class Molecule:
         covariance : ndarray
             Gyration tensor of the solid (second central moments per unit
             volume) in Å^2.
+        centroid : ndarray
+            Centroid of the solid in Å.
         """
 
         # Sample the solid on the first request and reuse the result.
@@ -426,7 +430,7 @@ class Molecule:
         """
 
         # Construct the geometric inertia tensor from the gyration tensor.
-        _, covariance = self._vdw_solid()
+        _, covariance, _ = self._vdw_solid()
         inertia = np.trace(covariance) * np.eye(3) - covariance
 
         return np.linalg.eigh(inertia)
@@ -447,9 +451,27 @@ class Molecule:
         """
 
         # Obtain the volume of the sampled van der Waals solid.
-        volume, _ = self._vdw_solid()
+        volume, _, _ = self._vdw_solid()
 
         return volume
+
+    @property
+    def centroid(self) -> np.ndarray:
+        """
+        Centroid of the van der Waals solid of the molecule, which is the
+        centre of the ellipsoid of `semi_axes` and the origin of the frame of
+        `principal_axes`.
+
+        Returns
+        -------
+        centroid : ndarray
+            Cartesian coordinates of the centroid in Å.
+        """
+
+        # Obtain the centroid of the sampled van der Waals solid.
+        _, _, centroid = self._vdw_solid()
+
+        return centroid
 
     @property
     def hydrodynamic_radius(self) -> float:

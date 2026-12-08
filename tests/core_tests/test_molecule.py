@@ -71,3 +71,13 @@ class TestMolecule(unittest.TestCase):
         V_ellipsoid = 4/3*np.pi*np.prod(semi_axes)
         V = molecule.volume
         self.assertTrue(abs(V_ellipsoid - V)/V < 1e-10)
+
+    def test_molecule_centroid(self):
+        """
+        Test the centroid of the van der Waals solid of a symmetric molecule and of a displaced copy.
+        """
+        # Two identical atoms have the centroid between them, and translation moves it.
+        molecule = sg.Molecule(["12C", "12C"], [[0, 0, 0], [0, 0, 2.0]])
+        self.assertTrue(np.allclose(molecule.centroid, [0, 0, 1.0], atol=1e-2))
+        moved = sg.Molecule(["12C", "12C"], [[1, 2, 3], [1, 2, 5.0]])
+        self.assertTrue(np.allclose(moved.centroid, [1, 2, 4.0], atol=1e-2))

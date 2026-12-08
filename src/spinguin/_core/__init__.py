@@ -24,6 +24,10 @@ from ._chem import (
     split_exchange_state,
     two_site_exchange_matrix,
 )
+from ._diagonalisation import (
+    EnergyLevels,
+    diagonalise,
+)
 from ._experiment import (
     Acquire,
     Delay,
@@ -31,6 +35,7 @@ from ._experiment import (
     Initial,
     Experiment,
     Field,
+    Ramp,
     Pulse,
     Repeat,
     Result,
@@ -90,6 +95,7 @@ from ._specutils import (
     time_axis,
 )
 from ._spin_system import SpinSystem
+from ._projection import project_superoperator
 from ._states import (
     alpha_state,
     beta_state,
@@ -137,6 +143,7 @@ __all__ = [
     "Initial",
     "Experiment",
     "Field",
+    "Ramp",
     "Pulse",
     "Repeat",
     "Result",
@@ -144,6 +151,10 @@ __all__ = [
     "SetField",
     "Step",
     "simulate",
+
+    # diagonalisation
+    "EnergyLevels",
+    "diagonalise",
 
     # hamiltonian
     "rotating_frame_irradiation_hamiltonian",
@@ -220,6 +231,9 @@ __all__ = [
     "triplet_plus_state",
     "triplet_zero_state",
     "unit_state",
+
+    # projection
+    "project_superoperator",
 
     # superoperators
     "sop_T_coupled",
