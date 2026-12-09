@@ -1053,3 +1053,94 @@ class TestSeveralSpheres(unittest.TestCase):
         self.assertEqual(format_operator("I(z,0)+I(z,1)+I(z,2)"),
                          "I<sub>z</sub>(0) + I<sub>z</sub>(1) + I<sub>z</sub>(2)")
         self.assertEqual(format_operator("T(1,0,2)"), "T<sub>10</sub>(2)")
+
+
+@unittest.skipUnless(importlib.util.find_spec("matplotlib"), "Matplotlib is not installed")
+class TestPlotEnergyLevels(unittest.TestCase):
+    """
+    Test the energy-level diagram.
+    """
+
+    def setUp(self):
+        import matplotlib
+        matplotlib.use("Agg")
+
+    @staticmethod
+    def _bars(ax) -> list:
+        """
+        Collect the bars (energy, left end, right end) of a diagram, as drawn with ``hlines``.
+        """
+        bars = []
+        for collection in ax.collections:
+            for segment in collection.get_segments():
+                bars.append((segment[0][1], segment[0][0], segment[1][0]))
+
+        return bars
+
+    def test_one_column(self):
+        """
+        Test that each level is a bar at its energy, and that degenerate levels share the width of the column.
+        """
+        import matplotlib.pyplot as plt
+
+        # Zero-field levels of two coupled protons: a singlet and a triplet.
+        fig = sg.visualisation.plot_energy_levels([-7.5, 2.5, 2.5, 2.5], labels_right=["s", "a", "b", "c"])
+        bars = self._bars(fig.axes[0])
+        self.assertEqual(len(bars), 4)
+        self.assertTrue(np.allclose(sorted(bar[0] for bar in bars), [-7.5, 2.5, 2.5, 2.5]))
+
+        # The singlet takes the whole column, and the three triplet bars a third of it each, side by side.
+        widths = {bar[0]: bar[2] - bar[1] for bar in bars if bar[0] == -7.5}
+        self.assertAlmostEqual(widths[-7.5], 1 - 2 * 0.03)
+        triplet = sorted((bar[1], bar[2]) for bar in bars if bar[0] == 2.5)
+        self.assertAlmostEqual(triplet[0][1] - triplet[0][0], 1 / 3 - 2 * 0.03)
+        self.assertTrue(all(triplet[k][1] < triplet[k + 1][0] for k in range(2)))
+
+        # The labels of the triplet are written together on one line.
+        texts = [text.get_text() for text in fig.axes[0].texts]
+        self.assertIn("a, b, c", texts)
+        plt.close(fig)
+
+    def test_links_follow_the_order(self):
+        """
+        Test that the lines join the levels of the same position, also where the levels cross.
+        """
+        import matplotlib.pyplot as plt
+
+        # Two levels that cross between the columns, given in the order in which they are followed.
+        energies = np.array([[0.0, 1.0], [2.0, 1.5]])
+        fig = sg.visualisation.plot_energy_levels(energies)
+        lines = [line.get_ydata() for line in fig.axes[0].lines]
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(any(np.allclose(y, [0.0, 2.0]) for y in lines))
+        self.assertTrue(any(np.allclose(y, [1.0, 1.5]) for y in lines))
+        plt.close(fig)
+
+        # No lines are drawn if the links are switched off.
+        fig = sg.visualisation.plot_energy_levels(energies, link=False)
+        self.assertEqual(len(fig.axes[0].lines), 0)
+        plt.close(fig)
+
+    def test_axes_arrows_and_texts(self):
+        """
+        Test the given axes, the arrow of a transition and the written energies and labels of both sides.
+        """
+        import matplotlib.pyplot as plt
+
+        # Draw a transition between two levels into given axes, with the energies and the labels written.
+        _, ax = plt.subplots()
+        fig = sg.visualisation.plot_energy_levels(
+            [-1.0, 3.0],
+            labels_left=["down", "up"],
+            labels_right=["D", "U"],
+            energy_format="{:.1f}",
+            arrows=[(0, 0, 1)],
+            ylabel="Energy (Hz)",
+            ax=ax,
+        )
+        self.assertIs(fig, ax.figure)
+        texts = [text.get_text() for text in ax.texts]
+        for expected in ["-1.0", "3.0", "down", "up", "D", "U", "4"]:
+            self.assertIn(expected, texts)
+        self.assertEqual(ax.get_ylabel(), "Energy (Hz)")
+        plt.close(fig)

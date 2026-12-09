@@ -15,10 +15,22 @@ left and sphere on the right, axes named a1, a2 and a3 with their operators in t
 of the component plots, and the same colours, font and proportions. The subscripts and superscripts of Plotly in the
 names are drawn instead of shown as tags. The movie is now 11 inches wide, with a height that depends on the number of
 vectors (before 12 by 6.4 inches). The signature is unchanged.
-- Added `diagonalise`, which returns the energies and eigenstates of the Hilbert-space Hamiltonian of a spin system at a
-given static field (`B` as in `hamiltonian`, zero allowed) as an `EnergyLevels` object: ascending energies in Hz or
-rad/s, eigenstates in the product basis, the magnetic quantum numbers of the basis states and the transition
-frequencies.
+- Added `hamiltonian_hilbert`, the Hamiltonian of a spin system as a matrix in the product basis (Hilbert space, in
+rad/s, `B` and `interactions` as in `hamiltonian`, zero field allowed). It is meant for small systems, which
+`numpy.linalg.eigh` diagonalises directly for energy levels and eigenstates.
+- Added `track_eigenstates`, which diagonalises the Hilbert-space Hamiltonian along a series of magnetic fields and
+follows each state from field to field by the overlap of the eigenstates (an exact assignment problem), so that the
+states keep their identity through the avoided crossings of levels of the same symmetry and the crossings of levels of
+different symmetry. It is the correlation diagram of an infinitely slow sweep and not a simulation of one. The states of
+a zero field are taken from the limit of an infinitesimal field. It returns the energies and states in the order of the
+chains and the smallest overlap between neighbouring fields, with a warning if the fields are too far apart. Added
+`state_labels`, which names eigenstates in Matplotlib math text as superpositions of their largest product-basis
+components (the Zeeman states) or as `|F, m_F>` where the state has a definite total angular momentum.
+- Added `spinguin.visualisation.plot_energy_levels`, an energy-level diagram drawn with Matplotlib (no new
+dependency). The levels are bars, with one column for each value of a parameter such as the field, degenerate levels side by side, the
+labels of the first and the last column written at the sides (for example `|F, m_F>` at zero field and the product kets
+at a high field), dashed lines that follow the same state from column to column, and arrows for transitions. It draws
+the energies and labels that it is given, for example those of `track_eigenstates` and `state_labels`.
 - Added three layers of the molecule to `spinguin.visualisation.plot_spin_system`: the van der Waals solid (cut
 exactly at the intersections of the atomic spheres), the hydrodynamic ellipsoid of the rotational diffusion, and the
 ellipsoid of the rotational correlation times. The ellipsoids and spheres are outlined with their three principal

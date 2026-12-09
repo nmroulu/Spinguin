@@ -29,10 +29,6 @@ from spinguin._core import (
     split_exchange_state,
     two_site_exchange_matrix,
 
-    # diagonalisation
-    EnergyLevels,
-    diagonalise,
-
     # experiment
     Acquire,
     Delay,
@@ -52,6 +48,9 @@ from spinguin._core import (
     # hamiltonian
     rotating_frame_irradiation_hamiltonian,
     hamiltonian,
+    hamiltonian_hilbert,
+    state_labels,
+    track_eigenstates,
 
     # interactions
     dd_coupling_tensors,
@@ -178,13 +177,12 @@ __all__ = [
     "Step",
     "simulate",
 
-    # core: diagonalisation
-    "EnergyLevels",
-    "diagonalise",
-
     # core: hamiltonian
     "rotating_frame_irradiation_hamiltonian",
     "hamiltonian",
+    "hamiltonian_hilbert",
+    "state_labels",
+    "track_eigenstates",
 
     # core: interactions
     "dd_coupling_tensors",

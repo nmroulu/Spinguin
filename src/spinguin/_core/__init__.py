@@ -24,10 +24,6 @@ from ._chem import (
     split_exchange_state,
     two_site_exchange_matrix,
 )
-from ._diagonalisation import (
-    EnergyLevels,
-    diagonalise,
-)
 from ._experiment import (
     Acquire,
     Delay,
@@ -48,6 +44,8 @@ from ._hamiltonian import (
     rotating_frame_irradiation_hamiltonian,
     hamiltonian,
 )
+from ._eigenstates import state_labels, track_eigenstates
+from ._hamiltonian_hilbert import hamiltonian_hilbert
 from ._interactions import (
     dd_coupling_tensors,
     dd_constants,
@@ -152,13 +150,12 @@ __all__ = [
     "Step",
     "simulate",
 
-    # diagonalisation
-    "EnergyLevels",
-    "diagonalise",
-
     # hamiltonian
     "rotating_frame_irradiation_hamiltonian",
     "hamiltonian",
+    "hamiltonian_hilbert",
+    "state_labels",
+    "track_eigenstates",
 
     # interactions
     "dd_coupling_tensors",
