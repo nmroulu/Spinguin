@@ -26,6 +26,59 @@ BAR_PADDING = 0.03
 # Two levels of a column are degenerate if their energies differ by less than this fraction of the energy range.
 DEGENERACY_TOLERANCE = 1e-6
 
+# Distance between a level and its label, and between a label and the edge of the axes, in points.
+LABEL_OFFSET = 5
+LABEL_MARGIN = 3
+
+
+def _fitted_limits(
+    ax: Axes,
+    texts_left: list,
+    texts_right: list,
+    x_left: float,
+    x_right: float,
+) -> tuple[float, float]:
+    """
+    Find the limits of the horizontal axis at which the labels beside the diagram just fit into the axes.
+
+    The labels have a fixed size in points, while the diagram scales with the width of the axes. The limits are chosen
+    so that the widest label on each side ends a small margin inside the axes, for the current size of the axes.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+        Axes of the diagram.
+    texts_left : list of matplotlib.text.Annotation
+        Labels on the left of the diagram.
+    texts_right : list of matplotlib.text.Annotation
+        Labels on the right of the diagram.
+    x_left : float
+        Left end of the diagram without labels, in data units.
+    x_right : float
+        Right end of the diagram without labels, in data units.
+
+    Returns
+    -------
+    x_min : float
+        Lower limit of the horizontal axis.
+    x_max : float
+        Upper limit of the horizontal axis.
+    """
+
+    # Measure the widest label on each side with its offset and margin, and the width of the axes, in pixels. The
+    # labels are drawn without clipping, so that they are measured even when their level is outside the current limits.
+    points = ax.figure.dpi / 72
+    width_axes = ax.get_window_extent().width
+    widths = []
+    for texts in (texts_left, texts_right):
+        widest = max((text.get_window_extent().width for text in texts), default=0.0)
+        widths.append(widest + (LABEL_OFFSET + LABEL_MARGIN) * points if texts else 0.0)
+
+    # The diagram takes the rest of the width, which fixes the data units per pixel.
+    per_pixel = (x_right - x_left) / max(width_axes - sum(widths), 0.2 * width_axes)
+
+    return x_left - widths[0] * per_pixel, x_right + widths[1] * per_pixel
+
 
 def _column_layout(
     energies: np.ndarray,
@@ -157,6 +210,7 @@ def plot_energy_levels(
 
     # Place the levels and draw them.
     bars = []
+    texts_left, texts_right = [], []
     pitch = 1 + COLUMN_GAP
     for c in range(n_columns):
         column_bars, groups = _column_layout(energies[c], c * pitch)
@@ -172,11 +226,15 @@ def plot_energy_levels(
                 ax.annotate(energy_format.format(energy), (x_middle, energy), xytext=(0, 3),
                             textcoords="offset points", ha="center", va="bottom", fontsize=8)
             if c == 0 and labels_left is not None:
-                ax.annotate(", ".join(labels_left[i] for i in group), (column_bars[group[0]][0], energy),
-                            xytext=(-5, 0), textcoords="offset points", ha="right", va="center", fontsize=9)
+                texts_left.append(ax.annotate(", ".join(labels_left[i] for i in group),
+                                              (column_bars[group[0]][0], energy), xytext=(-LABEL_OFFSET, 0),
+                                              textcoords="offset points", ha="right", va="center", fontsize=9,
+                                              annotation_clip=False))
             if c == n_columns - 1 and labels_right is not None:
-                ax.annotate(", ".join(labels_right[i] for i in group), (column_bars[group[-1]][1], energy),
-                            xytext=(5, 0), textcoords="offset points", ha="left", va="center", fontsize=9)
+                texts_right.append(ax.annotate(", ".join(labels_right[i] for i in group),
+                                               (column_bars[group[-1]][1], energy), xytext=(LABEL_OFFSET, 0),
+                                               textcoords="offset points", ha="left", va="center", fontsize=9,
+                                               annotation_clip=False))
 
     # Connect the same state of neighbouring columns.
     if link:
@@ -198,9 +256,9 @@ def plot_energy_levels(
     ax.set_ylabel(ylabel)
     for side in ("top", "right", "bottom"):
         ax.spines[side].set_visible(False)
-    x_min = -2.0 if labels_left is not None else -0.2
-    x_max = (n_columns - 1) * pitch + (2.0 if labels_right is not None else 1.2)
-    ax.set_xlim(x_min, x_max)
+    x_left = 0.0 if texts_left else -0.2
+    x_right = (n_columns - 1) * pitch + (1.0 if texts_right else 1.2)
+    ax.set_xlim(*_fitted_limits(ax, texts_left, texts_right, x_left, x_right))
     ax.set_xticks([c * pitch + 0.5 for c in range(n_columns)] if column_labels is not None else [])
     if column_labels is not None:
         ax.set_xticklabels(column_labels)

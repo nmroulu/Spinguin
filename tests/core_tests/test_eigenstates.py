@@ -133,6 +133,34 @@ class TestEigenstates(unittest.TestCase):
         fig.canvas.draw()
         plt.close(fig)
 
+    def test_energy_level_labels_fit(self):
+        """
+        Test that the labels of the energy-level diagram end just inside the axes, for short and for long labels.
+        """
+        try:
+            import matplotlib
+            matplotlib.use("Agg")
+            import matplotlib.pyplot as plt
+        except ImportError:
+            self.skipTest("Matplotlib is not installed")
+        ss = self._three_spins()
+        fields = np.linspace(0, 3e-5, 41)
+        energies, states, _ = sg.track_eigenstates(ss, fields, ["zeeman", "J_coupling"])
+        columns = [0, 1, -1]
+        for labels in (["a"] * 8, sg.state_labels(ss, states[-1])):
+            fig = sg.visualisation.plot_energy_levels(energies[columns], labels_left=labels, labels_right=labels,
+                                                      column_labels=[f"{B:g} T" for B in fields[columns]])
+            ax = fig.axes[0]
+            box_axes = ax.get_window_extent()
+            boxes = [text.get_window_extent() for text in ax.texts]
+
+            # Each label lies inside the axes, and the outermost ones end a few points from its edges.
+            margin = fig.dpi / 72 * 6
+            self.assertTrue(all(box.x0 >= box_axes.x0 - 0.5 and box.x1 <= box_axes.x1 + 0.5 for box in boxes))
+            self.assertLess(min(box.x0 for box in boxes) - box_axes.x0, margin)
+            self.assertLess(box_axes.x1 - max(box.x1 for box in boxes), margin)
+            plt.close(fig)
+
 
 if __name__ == "__main__":
     unittest.main()

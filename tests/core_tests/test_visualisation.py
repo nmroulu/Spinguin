@@ -748,6 +748,37 @@ class TestPlotExperiment(unittest.TestCase):
         texts = [annotation.text for annotation in figure.layout.annotations]
         self.assertIn("ramp 100 ms<br>B<sub>z</sub> = 1 mT → 10 nT", texts)
 
+    def test_replaced_initial_field(self):
+        """
+        Test that an initial field replaced at the start by a ramp with its own start is not drawn, so that the line
+        starts at the ramp without a jump and the initial field takes no height.
+        """
+
+        import matplotlib
+        matplotlib.use("Agg")
+
+        experiment = sg.Experiment(
+            sg.Initial(field=1.0),
+            sg.Ramp(0.05, 1e-7, start=1e-3, shape="exponential", tau=0.01),
+            sg.Delay(1.0),
+            sg.SetField((0, 3e-5, 1e-7)),
+            sg.Delay(1e-4),
+            sg.SetField(1e-7),
+            sg.Delay(1.0),
+        )
+        fig = sg.visualisation.plot_experiment(experiment)
+
+        # The B_y row writes the pulse field and the return to zero, but not the zero at the start.
+        texts_y = [text.get_text() for text in fig.axes[0].texts]
+        self.assertEqual(texts_y, ["30 \u00b5T", "0 T"])
+
+        # The B_z line starts at 1 mT, the highest level, and falls without a jump to 100 nT, where it stays.
+        heights = fig.axes[1].lines[0].get_ydata()
+        self.assertAlmostEqual(heights[0], 1.0)
+        self.assertTrue(np.all(np.diff(heights) <= 1e-12))
+        self.assertAlmostEqual(heights[-1], 0.75)
+        self.assertEqual(fig.axes[-1].texts[0].get_text(), "initial: thermal equilibrium at 1 T")
+
     def test_acquisition_on_the_channel_of_its_isotope(self):
         """
         Test that an acquisition of a sum of single-spin operators of one isotope is drawn on the row of the isotope,

@@ -348,6 +348,36 @@ def _field_heights(values: list) -> tuple[np.ndarray, np.ndarray]:
     return np.array(negative + [0.0] + positive), heights
 
 
+def _replaced_initial(placed: list) -> set:
+    """
+    Find the initial field that a change of the field replaces at the start, before any time has passed.
+
+    Parameters
+    ----------
+    placed : list
+        ``(element, start, width)`` of each element of the diagram, in chronological order.
+
+    Returns
+    -------
+    replaced : set of int
+        Indices of the initial element and of the elements without duration up to the change, or an empty set if the
+        initial field holds for some time.
+    """
+
+    # Go through the elements after the initial state until one sets the field or takes time.
+    for index, (element, _, _) in enumerate(placed):
+        if isinstance(element, Initial) and element.field is not None:
+            for later in range(index + 1, len(placed)):
+                element_later, _, width = placed[later]
+                if isinstance(element_later, Step) and element_later.field is not None:
+                    return set(range(index, later))
+                if width > 0:
+                    break
+            break
+
+    return set()
+
+
 def _draw_field(ax, placed: list, samples: dict, c: int, x_end: float, colour: str) -> None:
     """
     Draw the course of one component of the static field, with the values of its changes.
@@ -368,9 +398,12 @@ def _draw_field(ax, placed: list, samples: dict, c: int, x_end: float, colour: s
         Colour of the line.
     """
 
-    # The levels are the values of the plateaus, and the ends and extremes of the changes.
+    # The levels are the values of the plateaus, and the ends and extremes of the changes. An initial field that is
+    # replaced at the start is not drawn, because it holds for no time and is written in the initial-state column.
     history = _field_history([element for element, _, _ in placed])
-    values = [field[c] for pair in history for field in pair if field is not None]
+    replaced = _replaced_initial(placed)
+    values = [field[c] for index, pair in enumerate(history) if index not in replaced for field in pair
+              if field is not None]
     values += [value for course in samples.values() for value in (course[:, c].min(), course[:, c].max())]
     levels, heights = _field_heights(values)
 
@@ -382,6 +415,11 @@ def _draw_field(ax, placed: list, samples: dict, c: int, x_end: float, colour: s
             isinstance(element, Step) and element.field is not None
         )
         if not sets_field:
+            continue
+
+        # A replaced initial field is not drawn, but a value equal to it is not written as new.
+        if index in replaced:
+            value = history[index][1][c]
             continue
         course = samples[index][:, c] if index in samples else np.array([history[index][0][c]])
         height = np.interp(course, levels, heights)

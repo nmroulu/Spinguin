@@ -7,6 +7,10 @@ operator. Pairs of states with the same frequency are summed into one line.
 - Added `resolvent_spectrum`, the spectrum of a free precession signal from the resolvent of the Liouvillian,
 `-d^dagger (L - 2 pi i nu)^-1 rho`, at any frequencies and without a time-domain simulation, in the convention of
 `fourier_transform`.
+- `plot_energy_levels` fits the horizontal axis to the width of the state labels, so that long labels fit into the
+axes and short ones leave no empty space beside the diagram.
+- `plot_experiment` no longer draws an initial field that a change of the field replaces at the start, such as the
+field of prepolarisation before a ramp with its own start, which was drawn as a vertical jump at the start of the line.
 - Added `project_superoperator`, which expresses a superoperator in a chosen set of operators, either for their
 expectation values or for their amplitudes, and returns the rate at which each operator leaks out of the set.
 - Added static fields that change during a step of an `Experiment`: `Field` accepts a function of time, and `Ramp` is
