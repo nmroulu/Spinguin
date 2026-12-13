@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- Added `transition_lines`, the frequencies and amplitudes of the lines that a state gives in free precession without
+relaxation, from the eigenstates of the Hilbert-space Hamiltonian, for any field vector and any Hermitian detection
+operator. Pairs of states with the same frequency are summed into one line.
+- Added `resolvent_spectrum`, the spectrum of a free precession signal from the resolvent of the Liouvillian,
+`-d^dagger (L - 2 pi i nu)^-1 rho`, at any frequencies and without a time-domain simulation, in the convention of
+`fourier_transform`.
 - Added `project_superoperator`, which expresses a superoperator in a chosen set of operators, either for their
 expectation values or for their amplitudes, and returns the rate at which each operator leaks out of the set.
 - Added static fields that change during a step of an `Experiment`: `Field` accepts a function of time, and `Ramp` is

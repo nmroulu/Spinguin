@@ -111,6 +111,10 @@ from spinguin._core import (
     spectrum,
     time_axis,
 
+    # spectrum_lines
+    resolvent_spectrum,
+    transition_lines,
+
     # spin_system
     SpinSystem,
 
@@ -242,6 +246,10 @@ __all__ = [
     "spectral_width_to_dwell_time",
     "spectrum",
     "time_axis",
+
+    # core: spectrum_lines
+    "resolvent_spectrum",
+    "transition_lines",
 
     # core: spin_system
     "SpinSystem",
