@@ -38,7 +38,6 @@ from ._experiment import (
     Rotate,
     SetField,
     Step,
-    simulate,
 )
 from ._hamiltonian import (
     rotating_frame_irradiation_hamiltonian,
@@ -95,6 +94,7 @@ from ._specutils import (
 from ._spectrum_lines import nutation_lines, resolvent_spectrum, transition_lines
 from ._spin_system import SpinSystem
 from ._projection import project_superoperator
+from ._simulate import simulate
 from ._states import (
     alpha_state,
     beta_state,

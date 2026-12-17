@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 import scipy.constants as const
 import spinguin as sg
-from spinguin._core._experiment import _frame_frequencies, _to_rotating_frame
+from spinguin._core._simulate import _frame_frequencies, _to_rotating_frame
 from ._helpers import build_spin_system
 
 
