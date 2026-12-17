@@ -177,7 +177,8 @@ def plot_experiment_vectors(
     spheres: list,
     quantity: str="expectation",
     unit: float=1.0,
-    trail: float | None=None,
+    trail: float=0.25,
+    unit_label: str | None=None,
     duration: float=10.0,
     common_scale: bool=False,
     acquisition: bool=False,
@@ -213,17 +214,24 @@ def plot_experiment_vectors(
         One dictionary for each sphere with the entries ``vectors`` and, optionally, ``axes``. ``vectors``
         is a list in which each vector is either a spin index or an isotope, such as ``"1H"``, for the Cartesian
         operators of that spin or of all spins of the isotope, or a pair ``(name, [operator, operator, operator])`` of
-        a name and three operator strings. ``axes`` are the names of the three axes of the sphere, which can use the
-        subscripts and superscripts of Plotly. By default the axes are named by the operators of the first vector,
-        as ``I<sub>x</sub>`` for the Cartesian operators, where the vectors tell the spin. They are given in the legend
-        of the sphere next to the general names of its axes, see ``plot_vector``.
+        a name and three operators. An operator is an operator string or a state vector of ``state``, for example
+        ``state(spin_system, "I(z,0) - I(z,1)") / 2`` for an operator with a coefficient. ``axes`` are the names of
+        the three axes of the sphere, which can use the subscripts and superscripts of Plotly. By default the axes are
+        named by the operators of the first vector, as ``I<sub>x</sub>`` for the Cartesian operators, where the vectors
+        tell the spin, and as ``r1``, ``r2``, ``r3`` for state vectors. They are given in the legend of the sphere next
+        to the general names of its axes, see ``plot_vector``.
     quantity : {'expectation', 'amplitude'}, default='expectation'
-        What the axes show, see ``vector_components``.
+        What the axes show, see ``vector_components``. The vertical axes are titled ⟨a<sub>k</sub>⟩ for the expectation
+        values ``Tr(a_k^dagger rho)`` of the operators a<sub>k</sub> of the axes, and c(a<sub>k</sub>) for their
+        amplitudes ``Tr(a_k^dagger rho) / Tr(a_k^dagger a_k)``, followed by the unit and the name of the vector.
     unit : float, default=1.0
         The values are divided by it, for example by the equilibrium value of an operator.
-    trail : float, default=None
-        Length of the trail of each tip in the units of the horizontal axis, which is the width of an element in the
-        diagram. By default the trail starts from the first point.
+    trail : float, default=0.25
+        Length of the trail of each tip as a fraction of the horizontal axis, which is the width of the diagram. One is
+        the whole history.
+    unit_label : str, default=None
+        Name of ``unit`` for the titles of the vertical axes, which can use the subscripts and superscripts of Plotly,
+        such as ``"M<sub>0</sub>"``. If ``unit`` is not 1, the titles give it as a number by default.
     duration : float, default=10.0
         Time in seconds of playing all elements that take time once, in addition to ``rotation_seconds`` for each
         ideal rotation.
@@ -303,11 +311,22 @@ def plot_experiment_vectors(
             sphere_vector_names.append(name)
         components.append(sphere_components)
         vector_names.append(sphere_vector_names)
-        default_axes = (
-            [f"I<sub>{c}</sub>" for c in "xyz"] if cartesian
-            else [format_operator(operator) for operator in sphere["vectors"][0][1]]
-        )
-        names.append(list(sphere.get("axes", default_axes)))
+        if "axes" in sphere:
+            names.append(list(sphere["axes"]))
+        elif cartesian:
+            names.append([f"I<sub>{c}</sub>" for c in "xyz"])
+        else:
+            names.append([format_operator(operator) if isinstance(operator, str) else f"r{k + 1}"
+                          for k, operator in enumerate(sphere["vectors"][0][1])])
+
+    # Name the quantity and its unit on the vertical axes. The three curves of a plot are the values of the operators of
+    # the axes of the sphere, which are named a_k in the legend.
+    if quantity == "expectation":
+        ylabel = "⟨a<sub>k</sub>⟩"
+    else:
+        ylabel = "c(a<sub>k</sub>)"
+    if unit_label is not None or unit != 1:
+        ylabel += f" / {unit_label if unit_label is not None else f'{unit:.3g}'}"
 
     return plot_vector(
         components,
@@ -315,6 +334,7 @@ def plot_experiment_vectors(
         names=names,
         vector_names=vector_names,
         trail=trail,
+        ylabel=ylabel,
         duration=duration,
         common_scale=common_scale,
         labels=labels,

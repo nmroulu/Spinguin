@@ -26,6 +26,7 @@ from spinguin.visualisation._vector import (
     _cone_mesh,
     _parse_spheres,
     _trail,
+    _trail_length,
 )
 
 if TYPE_CHECKING:
@@ -417,9 +418,10 @@ def plot_vector(
     names: list | None=None,
     vector_names: list | None=None,
     axis: np.ndarray | list | None=None,
-    trail: float | None=None,
+    trail: float=0.25,
     duration: float=10.0,
     common_scale: bool=False,
+    ylabel: str | None=None,
     labels: list | None=None,
     segments: list | None=None,
     playback: np.ndarray | None=None,
@@ -469,10 +471,10 @@ def plot_vector(
     axis : array-like or list, default=None
         Rotation vector in the three components of a single sphere, or a list with one rotation vector or None for each
         sphere. Only its direction is drawn, as a line from the origin.
-    trail : float, default=None
-        Length of the trail of each tip in the units of ``values``, which then have to increase. By default the trail
-        starts from the first point. The trail fades into the colour of the sphere towards its oldest edge. Trails of
-        long simulations are drawn with at most about ``TRAIL_POINTS`` points.
+    trail : float, default=0.25
+        Length of the trail of each tip as a fraction of the plotted range of ``values``, which have to increase. One
+        is the whole history. The trail fades into the colour of the sphere towards its oldest edge. Trails of long
+        simulations are drawn with at most about ``TRAIL_POINTS`` points.
     duration : float, default=10.0
         Time in seconds of playing the series once, which sets the speed. A short duration uses fewer frames, at most
         ``FRAME_RATE`` per second, so the points between them are skipped. The browser adds some time to each frame,
@@ -480,6 +482,11 @@ def plot_vector(
     common_scale : bool, default=False
         If True, all spheres and component plots have the radius of the longest vector of any sphere, so that the
         lengths can be compared. Otherwise each sphere has its own radius.
+    ylabel : str, default=None
+        Quantity of the vertical axes of the component plots with its unit, written in front of the name of the
+        vector, for example ``"⟨a<sub>k</sub>⟩ / M<sub>0</sub>"`` for expectation values in units of M<sub>0</sub>. The
+        three curves are the values of the operators of the axes of the sphere, which are named a<sub>k</sub>. By
+        default only the name of the vector is written.
     labels : list of str, default=None
         Text for each point, shown by the slider instead of its value.
     segments : list of tuple, default=None
@@ -513,6 +520,7 @@ def plot_vector(
     nspheres = len(spheres)
     npoints = len(values)
     nvectors = sum(len(sphere) for sphere in spheres)
+    trail = _trail_length(values, trail)
     if labels is not None and len(labels) != npoints:
         raise ValueError("Give one label for each point.")
     if playback is not None and (len(playback) != npoints or np.any(np.diff(playback) < 0)):
@@ -698,12 +706,18 @@ def plot_vector(
 
     # Set the range of each component plot to that of its sphere and name its vector in the colour of the vector.
     number = 0
-    for sphere in info:
+    for sphere, block in zip(info, blocks):
         for j, vector_name in enumerate(sphere["vector_names"]):
             row, col = component_cells[number]
+
+            # Write the quantity before the name of the vector, in a size that fits into the height of the plot.
+            text = vector_name if ylabel is None else f"{ylabel} ({vector_name})"
+            characters = len(re.sub(r"<[^>]*>|[₀-₉]", "", text))
+            available = HEIGHT_UNIT*(block//len(sphere["vectors"])) - 30
+            size = max(8, min(TITLE_SIZE, available/(0.6*max(characters, 1))))
             figure.update_yaxes(range=[-1.1*sphere["radius"], 1.1*sphere["radius"]],
-                                title=dict(text=vector_name, font=dict(color=VECTOR_COLOURS[j % len(VECTOR_COLOURS)],
-                                                                       size=TITLE_SIZE), standoff=2),
+                                title=dict(text=text, font=dict(color=VECTOR_COLOURS[j % len(VECTOR_COLOURS)],
+                                                                size=size), standoff=2),
                                 row=row, col=col)
             number += 1
 

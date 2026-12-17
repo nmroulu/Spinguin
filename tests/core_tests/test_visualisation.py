@@ -538,7 +538,7 @@ class TestPlotVector(unittest.TestCase):
         """
         Test that a frame moves the vector to its point and that the trail grows up to it.
         """
-        figure = sg.visualisation.plot_vector(_precession(4), values=[0, 1, 2, 3], xlabel="Time (s)")
+        figure = sg.visualisation.plot_vector(_precession(4), values=[0, 1, 2, 3], xlabel="Time (s)", trail=1)
         self.assertEqual(len(figure.frames), 4)
         self.assertEqual(figure.layout.xaxis.title.text, "Time (s)")
 
@@ -551,8 +551,26 @@ class TestPlotVector(unittest.TestCase):
         self.assertEqual(len(trail.x), 4)
         self.assertEqual(len(figure.frames[1].data[0].x), 2)
         self.assertTrue(np.allclose(trail.line.color, [0, 1/3, 2/3, 1]))
-        figure = sg.visualisation.plot_vector(_precession(9), trail=4)
+        figure = sg.visualisation.plot_vector(_precession(9), trail=0.5)
         self.assertTrue(np.allclose(figure.frames[-1].data[0].line.color, [0, 0.25, 0.5, 0.75, 1]))
+
+        # By default the trail is a quarter of the plotted range.
+        figure = sg.visualisation.plot_vector(_precession(9))
+        self.assertTrue(np.allclose(figure.frames[-1].data[0].line.color, [0, 0.5, 1]))
+
+    def test_axis_titles_name_the_quantity(self):
+        """
+        Test that the titles of the vertical axes give the quantity and its unit before the name of the vector.
+        """
+        figure = sg.visualisation.plot_vector(
+            _precession(4),
+            vector_names=["1H"],
+            ylabel="⟨a<sub>k</sub>⟩ / M<sub>0</sub>",
+        )
+        titles = [axis.title.text for axis in figure.select_yaxes() if axis.title.text]
+        self.assertEqual(titles, ["⟨a<sub>k</sub>⟩ / M<sub>0</sub> (1H)"])
+        figure = sg.visualisation.plot_vector(_precession(4), vector_names=["1H"])
+        self.assertEqual([axis.title.text for axis in figure.select_yaxes() if axis.title.text], ["1H"])
 
     def test_playing(self):
         """
@@ -582,7 +600,7 @@ class TestPlotVector(unittest.TestCase):
         Test that long series are thinned for the slider and the trail but keep their first and last points.
         """
         npoints = 3*TRAIL_POINTS
-        figure = sg.visualisation.plot_vector(_precession(npoints), duration=100)
+        figure = sg.visualisation.plot_vector(_precession(npoints), duration=100, trail=1)
         self.assertEqual(len(figure.frames), SLIDER_STEPS)
         self.assertEqual((figure.frames[0].name, figure.frames[-1].name), ("0", str(npoints - 1)))
         trail = figure.frames[-1].data[0]
@@ -637,7 +655,7 @@ class TestSaveVectorMovie(unittest.TestCase):
         vectors = [_precession(5), 0.5*_precession(5)]
         with tempfile.TemporaryDirectory() as folder:
             filename = os.path.join(folder, "movie.gif")
-            sg.visualisation.save_vector_movie(vectors, filename, axis=[0, 0, 1], trail=2, duration=1, fps=4, dpi=40)
+            sg.visualisation.save_vector_movie(vectors, filename, axis=[0, 0, 1], trail=0.5, duration=1, fps=4, dpi=40)
             with Image.open(filename) as movie:
                 self.assertEqual(movie.n_frames, 4)
                 # A loop count of zero repeats the GIF endlessly.
@@ -912,6 +930,63 @@ class TestSeveralSpheres(unittest.TestCase):
         # An experiment without recorded states is rejected.
         with self.assertRaises(ValueError):
             sg.visualisation.plot_experiment_vectors(ss, experiment, sg.simulate(ss, experiment), spheres)
+
+    def test_experiment_vectors_title_the_axes(self):
+        """
+        Test that the vertical axes of the vector figure of an experiment give the quantity and its unit.
+        """
+        sg.parameters.default()
+        sg.parameters.verbose = False
+        sg.parameters.magnetic_field = 1e-4
+        sg.parameters.temperature = 295
+        ss = sg.SpinSystem(["1H", "13C"])
+        ss.basis.max_spin_order = 2
+        ss.basis.build()
+        experiment = sg.Experiment(sg.Rotate("1H", 90), sg.Delay(1e-3))
+        result = sg.simulate(ss, experiment, record_points=3)
+        for options, expected in (
+            ({}, "⟨a<sub>k</sub>⟩ (¹H)"),
+            ({"quantity": "amplitude"}, "c(a<sub>k</sub>) (¹H)"),
+            ({"unit": 2.0, "unit_label": "M<sub>0</sub>"}, "⟨a<sub>k</sub>⟩ / M<sub>0</sub> (¹H)"),
+            ({"unit": 2.0}, "⟨a<sub>k</sub>⟩ / 2 (¹H)"),
+        ):
+            figure = sg.visualisation.plot_experiment_vectors(ss, experiment, result, [{"vectors": ["1H"]}], **options)
+            titles = [axis.title.text for axis in figure.select_yaxes() if axis.title.text]
+            self.assertEqual(titles, [expected])
+
+    def test_experiment_vectors_take_state_vectors(self):
+        """
+        Test that a vector of the experiment figure can be given by state vectors, such as an operator with a
+        coefficient, and that its components are those of ``vector_components``.
+        """
+
+        # Simulate a delay of a coupled proton and carbon after a rotation, recording five states.
+        sg.parameters.default()
+        sg.parameters.verbose = False
+        sg.parameters.magnetic_field = 1e-4
+        sg.parameters.temperature = 295
+        ss = sg.SpinSystem(["1H", "13C"])
+        ss.basis.max_spin_order = 2
+        ss.basis.build()
+        ss.J_couplings = [[0, 0], [100.0, 0]]
+        experiment = sg.Experiment(sg.Rotate("1H", 90), sg.Delay(1e-3))
+        result = sg.simulate(ss, experiment, record_points=5)
+
+        # Give one axis as half the difference of the z operators, with and without names of the axes.
+        operators = [sg.state(ss, "I(z,0) - I(z,1)") / 2, "I(x,0)*I(y,1) - I(y,0)*I(x,1)", "I(x,0)"]
+        for spheres, names in (
+            ([{"vectors": [("zero-quantum", operators)], "axes": ["A2", "A3", "x"]}], "A2"),
+            ([{"vectors": [("zero-quantum", operators)]}], "r1"),
+        ):
+            figure = sg.visualisation.plot_experiment_vectors(ss, experiment, result, spheres, quantity="amplitude")
+            legend = [trace.name for trace in figure.data if trace.name and trace.showlegend is not False]
+            self.assertEqual(legend[0], f"a<sub>1</sub>: {names}")
+
+        # The components are those of vector_components.
+        expected = sg.visualisation.vector_components(ss, result.trajectory, operators, quantity="amplitude")
+        plotted = [np.asarray(trace.y) for trace in figure.data if trace.type == "scatter" and trace.y is not None
+                   and len(trace.y) == len(result.trajectory)]
+        self.assertTrue(any(np.allclose(y, expected[:, 0]) for y in plotted))
 
     def test_texts_name_the_field_if_it_changes(self):
         """

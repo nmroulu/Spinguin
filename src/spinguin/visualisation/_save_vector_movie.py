@@ -42,6 +42,7 @@ from spinguin.visualisation._vector import (
     _cone_mesh,
     _parse_vectors,
     _trail,
+    _trail_length,
 )
 
 if TYPE_CHECKING:
@@ -165,8 +166,9 @@ def save_vector_movie(
     names: list | None=None,
     vector_names: list | None=None,
     axis: np.ndarray | None=None,
-    trail: float | None=None,
+    trail: float=0.25,
     duration: float=10.0,
+    ylabel: str | None=None,
     fps: int=30,
     dpi: int=150,
 ):
@@ -204,11 +206,14 @@ def save_vector_movie(
         Names of the vectors, shown in their colour as the titles of their component plots.
     axis : ndarray, default=None
         Rotation vector in the three components. Only its direction is drawn, as a line from the origin.
-    trail : float, default=None
-        Length of the trail of each tip in the units of ``values``, which then have to increase. By default the trail
-        starts from the first point. The trail fades into the colour of the sphere towards its oldest edge.
+    trail : float, default=0.25
+        Length of the trail of each tip as a fraction of the range of ``values``, which have to increase. One is the
+        whole history. The trail fades into the colour of the sphere towards its oldest edge.
     duration : float, default=10.0
         Duration of the movie in seconds, which sets the speed at which it plays.
+    ylabel : str, default=None
+        Quantity of the vertical axes of the component plots with its unit, written in front of the name of the vector,
+        as in ``plot_vector``.
     fps : int, default=30
         Frames per second.
     dpi : int, default=150
@@ -225,6 +230,7 @@ def save_vector_movie(
 
     vectors, values, xlabel, names, vector_names = _parse_vectors(components, values, xlabel, names, vector_names)
     nvectors, npoints, _ = vectors.shape
+    trail = _trail_length(values, trail)
     colours = [VECTOR_COLOURS[number % len(VECTOR_COLOURS)] for number in range(nvectors)]
 
     # The sphere has the radius of the longest vector, and one if all vectors vanish at every point.
@@ -256,7 +262,7 @@ def save_vector_movie(
     sphere_centre = (MOVIE_MARGIN_LEFT + plot_width - sphere_width/2, top + plot_height/2)
 
     # Matplotlib draws a text with subscripts in one font only, so that font has to have every character of the names.
-    characters = re.sub(r"<[^>]*>|[₀-₉]", "", "".join([xlabel, *names, *vector_names]))
+    characters = re.sub(r"<[^>]*>|[₀-₉]", "", "".join([xlabel, *names, *vector_names, ylabel or ""]))
     font = FALLBACK_FONT
     if any(entry.name == FONT for entry in font_manager.fontManager.ttflist):
         charmap = font_manager.get_font(font_manager.findfont(FONT)).get_charmap()
@@ -320,7 +326,10 @@ def save_vector_movie(
             ax.spines[:].set_visible(False)
 
             # Name the vector in its colour, at the same distance from the left edge for all plots.
-            ax.set_ylabel(_to_mathtext(vector_names[number]), color=colours[number], fontsize=TITLE_SIZE*PIXEL)
+            text = vector_names[number] if ylabel is None else f"{ylabel} ({vector_names[number]})"
+            characters = len(re.sub(r"<[^>]*>|[₀-₉]", "", text))
+            size = max(8, min(TITLE_SIZE, (panel_height - 20)/(0.6*max(characters, 1))))
+            ax.set_ylabel(_to_mathtext(text), color=colours[number], fontsize=size*PIXEL)
             ax.yaxis.set_label_coords((27 - MOVIE_MARGIN_LEFT)/panel_width, 0.5)
             if number == nvectors - 1:
                 ax.set_xlabel(_to_mathtext(xlabel), color=TEXT_COLOUR, fontsize=round(1.2*FONT_SIZE)*PIXEL,

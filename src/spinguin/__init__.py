@@ -112,6 +112,7 @@ from spinguin._core import (
     time_axis,
 
     # spectrum_lines
+    nutation_lines,
     resolvent_spectrum,
     transition_lines,
 
@@ -248,6 +249,7 @@ __all__ = [
     "time_axis",
 
     # core: spectrum_lines
+    "nutation_lines",
     "resolvent_spectrum",
     "transition_lines",
 

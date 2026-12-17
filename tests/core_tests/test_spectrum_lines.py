@@ -100,6 +100,78 @@ class TestSpectrumLines(unittest.TestCase):
         with self.assertRaises(ValueError):
             sg.transition_lines(ss, sg.state(ss, "I(x,0)"), "I(+,0)", B=1e-6)
 
+    def test_nutation_of_one_spin(self):
+        """
+        Test the nutation curve of a single spin against the rotation about the field of the pulse.
+        """
+        ss = self._spin_system(["1H"], [[0]], [0])
+        gamma = abs(sg.gamma("1H", "rad/s"))
+        pulse_field = 1e-5
+        lengths, frequencies, amplitudes, pairs = sg.nutation_lines(
+            ss,
+            sg.state(ss, "I(z,0)"),
+            (pulse_field, 0, 0),
+            step=1e-5,
+            npoints=40,
+            detection="I(x,0)",
+            B=(0, 0, 1e-6),
+            interactions=["zeeman"],
+        )
+
+        # The magnetisation along z is turned about x, and its transverse part is a line at the Larmor frequency.
+        self.assertEqual(amplitudes.shape, (40, 1))
+        self.assertTrue(np.allclose(lengths, 1e-5 * np.arange(40)))
+        self.assertTrue(np.allclose(frequencies, gamma * 1e-6 / (2 * np.pi)))
+        self.assertEqual(pairs, [[(0, 1)]])
+        self.assertTrue(np.allclose(np.abs(amplitudes[:, 0]), 0.5 * np.abs(np.sin(gamma * pulse_field * lengths))))
+
+    def test_nutation_follows_pairs_and_adds_unresolved_lines(self):
+        """
+        Test that the nutation curves are the lines of the propagated states, that unresolved lines are added and that
+        relaxation and the interactions of the pulse change the curves.
+        """
+        ss = self._spin_system(["13C", "1H"], [[0, 0], [222.0, 0]], [0, 0])
+        rho = sg.state(ss, "I(z,0)") + 0.4 * sg.state(ss, "I(z,1)")
+        detection = {"I(x,0)": 0.25, "I(x,1)": 1.0}
+        pulse_field = (0, 0, 2.3e-5)
+        field = (0, 1e-7, 0)
+        interactions = ["zeeman", "J_coupling"]
+        step = 2e-5
+        options = dict(detection=detection, B=field, interactions=interactions)
+
+        # Each curve is the line list of the state that is propagated by hand.
+        lengths, frequencies, amplitudes, pairs = sg.nutation_lines(ss, rho, pulse_field, step, 12, **options)
+        propagator = sg.propagator(sg.liouvillian(H=sg.hamiltonian(ss, interactions, B=pulse_field)), step)
+        rho_k = rho
+        for k in range(12):
+            frequencies_k, amplitudes_k, pairs_k = sg.transition_lines(ss, rho_k, **options)
+            self.assertTrue(np.allclose(amplitudes[k], amplitudes_k))
+            rho_k = propagator @ rho_k
+        self.assertEqual(pairs, pairs_k)
+        self.assertTrue(np.allclose(frequencies, frequencies_k))
+
+        # The two lines of the nZF pair, 23 mHz apart, are one line if the tolerance is larger than their distance.
+        self.assertEqual(len(frequencies), 6)
+        merged = sg.nutation_lines(ss, rho, pulse_field, step, 12, tolerance=0.05, **options)
+        self.assertEqual(len(merged[1]), 5)
+        low = np.flatnonzero(frequencies < 3)
+        self.assertEqual(len(low), 2)
+        self.assertEqual(sorted(merged[3][0]), sorted(pair for k in low for pair in pairs[k]))
+        self.assertEqual(sorted(len(group) for group in merged[3]), [1, 1, 1, 1, 2])
+        self.assertTrue(np.allclose(merged[2][:, 0], amplitudes[:, low].sum(axis=1)))
+        self.assertGreater(np.abs(merged[2][-1, 0]), 0.5)
+
+        # Relaxation during the pulse lowers the curves, and the coupling during the pulse changes them.
+        ss.relaxation.theory = "phenomenological"
+        ss.relaxation.T1 = np.array([2e-4, 2e-4])
+        ss.relaxation.T2 = np.array([2e-4, 2e-4])
+        ss.relaxation.thermalization = False
+        R = sg.relaxation(ss, B=pulse_field)
+        relaxed = sg.nutation_lines(ss, rho, pulse_field, step, 12, R=R, **options)[2]
+        self.assertLess(np.abs(relaxed[-1]).sum(), 0.9 * np.abs(amplitudes[-1]).sum())
+        without_J = sg.nutation_lines(ss, rho, pulse_field, step, 12, pulse_interactions=["zeeman"], **options)[2]
+        self.assertFalse(np.allclose(without_J, amplitudes))
+
     def test_resolvent_matches_fourier_transform(self):
         """
         Test the resolvent against the Fourier transform of a long free induction decay.

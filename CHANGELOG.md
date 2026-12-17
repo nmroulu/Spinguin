@@ -1,6 +1,19 @@
 # Changelog
 
 ## Unreleased
+- Added `nutation_lines`, the amplitudes of the spectral lines after a pulse of a static field for increasing pulse
+lengths: the state evolves in the field of the pulse (optionally with other interactions and a relaxation superoperator)
+and its lines are read in the field of the acquisition. Lines are followed by their pair of levels, and lines closer
+than `tolerance` are added.
+- Changed: the `trail` of `plot_vector`, `plot_experiment_vectors` and `save_vector_movie` is a fraction of the plotted
+range of the horizontal axis, with the default 0.25 (before, the length in the units of the values, by default the whole
+history). One is the whole history.
+- Changed the colours of the vectors (black, red, brown, cyan) and the colour of the rotation axis (dark grey).
+- The vertical axes of the component plots of `plot_experiment_vectors` are titled with the quantity, its unit and
+the vector, such as `<a_k> / M0 (1H)` for expectation values and `c(a_k)` for amplitudes. New arguments `ylabel`
+(`plot_vector`, `save_vector_movie`) and `unit_label` (`plot_experiment_vectors`).
+- `plot_experiment_vectors` accepts state vectors of `state` as the operators of a vector, so that an axis can be an
+operator with a coefficient, such as `state(spin_system, "I(z,0) - I(z,1)") / 2`.
 - Added `transition_lines`, the frequencies and amplitudes of the lines that a state gives in free precession without
 relaxation, from the eigenstates of the Hilbert-space Hamiltonian, for any field vector and any Hermitian detection
 operator. Pairs of states with the same frequency are summed into one line.

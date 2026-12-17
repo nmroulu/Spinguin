@@ -17,8 +17,11 @@ import scipy.sparse as sp
 from scipy.sparse.linalg import spsolve
 
 from spinguin._core._eigenstates import track_eigenstates
+from spinguin._core._hamiltonian import hamiltonian
 from spinguin._core._hamiltonian_hilbert import _dense
+from spinguin._core._liouvillian import liouvillian
 from spinguin._core._operators import operator
+from spinguin._core._propagation import propagator
 from spinguin._core._states import state_to_zeeman
 
 if TYPE_CHECKING:
@@ -97,6 +100,48 @@ def transition_lines(
         Raised if the detection operator is not Hermitian.
     """
 
+    # Find the eigenstates and the grouping of the pairs into lines, then the amplitudes of the state.
+    structure = _line_structure(spin_system, detection, B, interactions, tolerance)
+    amplitudes = _line_amplitudes(spin_system, rho, structure)
+
+    return structure["frequencies"], amplitudes, structure["pairs"]
+
+
+def _line_structure(
+    spin_system: SpinSystem,
+    detection: str | dict[str, float],
+    B: float | tuple | list | np.ndarray | None,
+    interactions: list,
+    tolerance: float,
+) -> dict:
+    """
+    Find the eigenstates in a field and the lines that they give, which do not depend on the state.
+
+    Parameters
+    ----------
+    spin_system : SpinSystem
+        Spin system.
+    detection : str or dict
+        Hermitian detection operator, see ``transition_lines``.
+    B : float or array-like of length 3
+        Static magnetic field in T.
+    interactions : list
+        Interactions in the Hamiltonian.
+    tolerance : float
+        Largest difference in Hz between frequencies that belong to the same line.
+
+    Returns
+    -------
+    structure : dict
+        Eigenstates ``states``, the detection operator in them ``D_eigen``, the states ``lower`` and ``upper`` of every
+        pair, the pairs of each line as index arrays ``groups``, and the ``frequencies`` and ``pairs`` of the lines.
+
+    Raises
+    ------
+    ValueError
+        Raised if the detection operator is not Hermitian.
+    """
+
     # Add up the detection operator.
     weights = {detection: 1} if isinstance(detection, str) else detection
     D = sum(weight * _dense(operator(spin_system, string)) for string, weight in weights.items())
@@ -110,14 +155,9 @@ def transition_lines(
     energies = energies[0]
     states = states[0]
 
-    # Write the state and the detection operator in the eigenbasis.
-    rho_eigen = states.conj().T @ _dense(state_to_zeeman(spin_system, rho)) @ states
-    D_eigen = states.conj().T @ D @ states
-
-    # Collect the pairs of states with their frequencies and amplitudes, element (i, j) being 2 rho_ij D_ji.
+    # Collect the pairs of states with their frequencies.
     lower, upper = np.triu_indices(len(energies), k=1)
     pair_frequencies = (energies[upper] - energies[lower]) / (2 * np.pi)
-    pair_amplitudes = 2 * rho_eigen[lower, upper] * D_eigen[upper, lower]
 
     # Order the pairs by frequency and leave out those within a degenerate level.
     order = np.argsort(pair_frequencies, kind="stable")
@@ -127,12 +167,160 @@ def transition_lines(
     breaks = np.flatnonzero(np.diff(pair_frequencies[order]) > tolerance) + 1
     groups = np.split(order, breaks) if order.size > 0 else []
 
-    # Sum the amplitudes of the pairs of each line.
-    frequencies = np.array([pair_frequencies[group].mean() for group in groups])
-    amplitudes = np.array([pair_amplitudes[group].sum() for group in groups], dtype=complex)
-    pairs = [[(int(lower[k]), int(upper[k])) for k in group] for group in groups]
+    return dict(
+        states=states,
+        D_eigen=states.conj().T @ D @ states,
+        lower=lower,
+        upper=upper,
+        groups=groups,
+        frequencies=np.array([pair_frequencies[group].mean() for group in groups]),
+        pairs=[[(int(lower[k]), int(upper[k])) for k in group] for group in groups],
+    )
 
-    return frequencies, amplitudes, pairs
+
+def _line_amplitudes(
+    spin_system: SpinSystem,
+    rho: np.ndarray | sp.csc_array,
+    structure: dict,
+) -> np.ndarray:
+    """
+    Calculate the complex amplitudes of the lines of a state.
+
+    Parameters
+    ----------
+    spin_system : SpinSystem
+        Spin system of the state.
+    rho : ndarray or csc_array
+        State vector.
+    structure : dict
+        Eigenstates and lines of ``_line_structure``.
+
+    Returns
+    -------
+    amplitudes : ndarray
+        Complex amplitude of each line, the sum of ``2 rho_ij D_ji`` over its pairs.
+    """
+
+    # Write the state in the eigenbasis, element (i, j) of the amplitudes of the pairs being 2 rho_ij D_ji.
+    states = structure["states"]
+    rho_eigen = states.conj().T @ _dense(state_to_zeeman(spin_system, rho)) @ states
+    pair_amplitudes = 2 * rho_eigen[structure["lower"], structure["upper"]] \
+        * structure["D_eigen"][structure["upper"], structure["lower"]]
+
+    # Sum the amplitudes of the pairs of each line.
+    return np.array([pair_amplitudes[group].sum() for group in structure["groups"]], dtype=complex)
+
+
+def nutation_lines(
+    spin_system: SpinSystem,
+    rho: np.ndarray | sp.csc_array,
+    pulse_field: float | tuple | list | np.ndarray,
+    step: float,
+    npoints: int,
+    detection: str | dict[str, float],
+    B: float | tuple | list | np.ndarray | None=None,
+    interactions: list[
+        Literal["zeeman", "chemical_shift", "J_coupling"]
+    ] = ["zeeman", "chemical_shift", "J_coupling"],
+    pulse_interactions: list[
+        Literal["zeeman", "chemical_shift", "J_coupling"]
+    ] | None=None,
+    R: np.ndarray | sp.csc_array | None=None,
+    tolerance: float=1e-5,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[list[tuple[int, int]]]]:
+    """
+    Calculate the amplitudes of the lines against the length of a pulse of a static field, the nutation curves.
+
+    Usage::
+
+        lengths, frequencies, amplitudes, pairs = sg.nutation_lines(
+            spin_system,
+            rho,
+            pulse_field=(0, 0, 23.5e-6),
+            step=20e-6,
+            npoints=121,
+            detection={"I(x,0)": 0.25, "I(x,1)": 1},
+            B=(0, 1e-7, 0),
+            interactions=["zeeman", "J_coupling"],
+            tolerance=0.05,
+        )
+
+    The state ``rho`` evolves for the length of the pulse in the field ``pulse_field`` under the Hamiltonian of
+    ``pulse_interactions`` and, if given, the relaxation superoperator ``R``. Then the field changes to ``B``, which is
+    the field of the acquisition, and the lines of the state in it are those of ``transition_lines``. This is the
+    sequence of a dc pulse of a field and a measurement in another field, for example at near-zero field. The change of
+    the field is taken as sudden, the state is the same just before and after it.
+
+    The lines, their frequencies and their pairs of levels are fixed by the field ``B``, and do not change with the
+    length of the pulse. A line is followed through the curves by its column, which is always the same pair of levels
+    (``pairs``, numbered as in ``transition_lines``), never by its position in the order of the frequencies of another
+    call. Lines that are not resolved in the experiment are one line of this function if their frequencies differ by
+    less than ``tolerance``, and then their complex amplitudes are added, as the signal of a measurement that does not
+    resolve them is. Two lines of an nZF pair at 100 nT, 23 mHz apart, are added with ``tolerance=0.05``. Sum
+    other columns for other combinations.
+
+    ``pulse_interactions`` can differ from ``interactions``, for example without ``"J_coupling"``, to show the effect of
+    the coupling during the pulse. Relaxation during the pulse is included by ``R``, for example
+    ``sg.relaxation(spin_system, B=pulse_field)``. Relaxation before and after the pulse is not.
+
+    Parameters
+    ----------
+    spin_system : SpinSystem
+        Spin system of the state. Its basis set must be built.
+    rho : ndarray or csc_array
+        State vector at the start of the pulse.
+    pulse_field : float or array-like of length 3
+        Static magnetic field in T during the pulse, as in ``hamiltonian``.
+    step : float
+        Increase of the length of the pulse from one point to the next, in seconds.
+    npoints : int
+        Number of pulse lengths, ``0, step, ..., (npoints - 1) * step``.
+    detection : str or dict
+        Hermitian detection operator, as in ``transition_lines``.
+    B : float or array-like of length 3, default=None
+        Static magnetic field of the acquisition in T, as in ``transition_lines``.
+    interactions : list, default=["zeeman", "chemical_shift", "J_coupling"]
+        Interactions of the Hamiltonian in the field of the acquisition and, by default, of the pulse.
+    pulse_interactions : list, default=None
+        Interactions of the Hamiltonian during the pulse. By default those of ``interactions``.
+    R : ndarray or csc_array, default=None
+        Relaxation superoperator during the pulse. By default there is no relaxation.
+    tolerance : float, default=1e-5
+        Largest difference in Hz between frequencies that belong to the same line, as in ``transition_lines``.
+
+    Returns
+    -------
+    lengths : ndarray
+        Lengths of the pulse in seconds.
+    frequencies : ndarray
+        Frequencies of the lines in Hz, positive and in ascending order.
+    amplitudes : ndarray
+        Complex amplitudes of shape ``(npoints, n_lines)``, in the unit of ``Tr(D rho)``.
+    pairs : list of list of tuple
+        Pairs of states ``(i, j)`` of each line, with ``i`` the state of lower energy, as in ``transition_lines``.
+
+    Raises
+    ------
+    ValueError
+        Raised if the detection operator is not Hermitian.
+    """
+
+    # Find the lines of the acquisition field, which do not depend on the length of the pulse.
+    structure = _line_structure(spin_system, detection, B, interactions, tolerance)
+
+    # Construct the propagator of one step of the pulse.
+    if pulse_interactions is None:
+        pulse_interactions = interactions
+    L = liouvillian(H=hamiltonian(spin_system, pulse_interactions, B=pulse_field), R=R)
+    P = propagator(L, step)
+
+    # Read the lines of the state after each length of the pulse.
+    amplitudes = []
+    for _ in range(npoints):
+        amplitudes.append(_line_amplitudes(spin_system, rho, structure))
+        rho = P @ rho
+
+    return step * np.arange(npoints), structure["frequencies"], np.array(amplitudes), structure["pairs"]
 
 
 def resolvent_spectrum(
@@ -155,10 +343,10 @@ def resolvent_spectrum(
 
         ``S(nu) = int_0^inf s(t) exp(-2j pi nu t) dt = -d^dagger (L - 2j pi nu)^-1 rho``.
 
-    This is the convention of ``fourier_transform`` with ``normalize=True``, so a line of the signal ``exp(2j pi nu0 t)``
-    appears at ``nu0``. The discrete transform of a sampled signal that has decayed differs from ``S`` by about
-    ``dt * s(0) / 2``, with ``dt`` the sampling interval, and by the aliases of the lines. The real part is the
-    absorption line of a signal that starts as a cosine.
+    This is the convention of ``fourier_transform`` with ``normalize=True``, so a line of the signal
+    ``exp(2j pi nu0 t)`` appears at ``nu0``. The discrete transform of a sampled signal that has decayed differs from
+    ``S`` by about ``dt * s(0) / 2``, with ``dt`` the sampling interval, and by the aliases of the lines. The real part
+    is the absorption line of a signal that starts as a cosine.
 
     The spectrum is evaluated with one linear solve at each frequency, so it stays valid when the Liouvillian cannot be
     diagonalised (at an exceptional point), and any frequencies can be chosen. A sparse Liouvillian is solved with a

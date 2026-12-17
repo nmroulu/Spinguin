@@ -92,7 +92,7 @@ from ._specutils import (
     spectrum,
     time_axis,
 )
-from ._spectrum_lines import resolvent_spectrum, transition_lines
+from ._spectrum_lines import nutation_lines, resolvent_spectrum, transition_lines
 from ._spin_system import SpinSystem
 from ._projection import project_superoperator
 from ._states import (
@@ -215,6 +215,7 @@ __all__ = [
     "time_axis",
 
     # spectrum_lines
+    "nutation_lines",
     "resolvent_spectrum",
     "transition_lines",
 

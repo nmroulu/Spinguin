@@ -24,13 +24,13 @@ if TYPE_CHECKING:
 COMPONENT_COLOURS = ("#1f77b4", "#ff7f0e", "#2ca02c")
 
 # Colours of the vectors, which are repeated for more vectors than colours.
-VECTOR_COLOURS = ("#000000", "#9467bd", "#8c564b", "#17becf")
+VECTOR_COLOURS = ("#000000", "#d62728", "#8c564b", "#17becf")
 
 # Colour of the trail of a single vector. With several vectors, each trail has the colour of its vector.
 TRAIL_COLOUR = "#707070"
 
 # Colours of the rotation axis and of the sphere with its axes.
-ROTATION_AXIS_COLOUR = "#d62728"
+ROTATION_AXIS_COLOUR = "#454545"
 SPHERE_COLOUR = "#d0d0d0"
 
 # Number of points on each circle of the sphere.
@@ -325,6 +325,30 @@ def _parse_spheres(
             raise ValueError("Give one rotation axis for each sphere, or None.")
 
     return spheres, values, xlabel, names, vector_names, axes
+
+
+def _trail_length(
+    values: np.ndarray,
+    trail: float,
+) -> float:
+    """
+    Convert the length of a trail from the fraction of the range of the values to the units of the values.
+
+    Parameters
+    ----------
+    values : ndarray
+        Values of the points.
+    trail : float
+        Length of the trail as a fraction of the range of ``values``. One is the whole history.
+
+    Returns
+    -------
+    length : float
+        Length of the trail in the units of ``values``.
+    """
+
+    # Scale the fraction by the range that is plotted.
+    return trail*(np.max(values) - np.min(values))
 
 
 def _trail(
